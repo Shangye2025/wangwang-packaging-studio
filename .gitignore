@@ -1,0 +1,54 @@
+# Dependencies
+node_modules/
+
+# Build and package output
+dist/
+release/
+out/
+
+# Runtime and local test output
+test-downloads/
+reports/
+docs/superpowers/
+design-qa.md
+dev-server.log
+task-*-desktop-smoke.log
+dom_dump.html
+mvp_screenshot*.png
+*.log
+
+# Keep only the screenshots used by the public README
+screenshots/*
+!screenshots/verify_02_sample_loaded.png
+!screenshots/verify_04_ai_workflow.png
+
+# Environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.cer
+*.crt
+
+# Local editor and OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Local agent state
+.agents/
+.superpowers/
+.codex/
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+~$*

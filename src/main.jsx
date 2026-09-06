@@ -1,0 +1,856 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { BoxInspector } from "./components/BoxInspector.jsx";
+import { CraftMaskEditor } from "./components/CraftMaskEditor.jsx";
+import { AiInspector } from "./components/AiInspector.jsx";
+import { FaceGrid as FaceGridPanel } from "./components/FaceGrid.jsx";
+import { ExportInspector } from "./components/ExportInspector.jsx";
+import { HelpModal } from "./components/HelpModal.jsx";
+import { ProjectInspector } from "./components/ProjectInspector.jsx";
+import { ProjectLibraryView } from "./components/ProjectLibraryView.jsx";
+import { VersionHistoryView } from "./components/VersionHistoryView.jsx";
+import { RecoveryPrompt } from "./components/RecoveryPrompt.jsx";
+import { PrintCraftInspector } from "./components/PrintCraftInspector.jsx";
+import { ProjectToolbar } from "./components/ProjectToolbar.jsx";
+import { StagePanel } from "./components/StagePanel.jsx";
+import { ToastStack as ToastStackPanel } from "./components/ToastStack.jsx";
+import { WorkflowRail } from "./components/WorkflowRail.jsx";
+import { deriveWorkflowStatuses } from "./domain/workflow-status.js";
+import { runExportPreflight } from "./domain/export-preflight.js";
+import { applyDimensionPreset, evaluatePrintPreflight, updateDimensionWithRatio } from "./domain/print-preflight.js";
+import { AI_TASK_STORAGE_KEY, restoreAiTaskHistory } from "./domain/ai-task-history.js";
+import { useProjectHistory } from "./hooks/useProjectHistory.js";
+import { usePanelLayout } from "./hooks/usePanelLayout.js";
+import { useProjectController } from "./hooks/useProjectController.js";
+import { useProjectLibrary } from "./hooks/useProjectLibrary.js";
+import { useAutosave } from "./hooks/useAutosave.js";
+import { useAiController } from "./hooks/useAiController.js";
+import { useExportController } from "./hooks/useExportController.js";
+import {
+  boxTypes,
+  createCraftMaskDataUrl,
+  createCraftPresetDataUrl,
+  faceNameAliases,
+  faces,
+  fileToDataUrl,
+  normalizeCraftLayers,
+  normalizeTextures,
+  starterCraftLayers,
+  starterTextures,
+  steps,
+} from "./utils/studio.js";
+import "./styles.css";
+import "./project-toolbar.css";
+import "./help-modal.css";
+import "./workflow-hardening.css";
+import "./project-library.css";
+
+const assetPath = (filePath) => `${import.meta.env.BASE_URL}${filePath}`.replace(/\/{2,}/g, "/");
+
+function App() {
+  const dragRef = useRef(null);
+  const [projectName, setProjectName] = useState("未命名包装");
+  const [dimensions, setDimensions] = useState({ length: 480, width: 330, height: 120 });
+  const [previewDimensions, setPreviewDimensions] = useState({ length: 480, width: 330, height: 120 });
+  const [textures, setTextures] = useState(starterTextures);
+  const [craftLayers, setCraftLayers] = useState(starterCraftLayers);
+  const [projects, setProjects] = useState([]);
+  const [activeProjectId, setActiveProjectId] = useState(null);
+  const [boxType, setBoxType] = useState("foldingCarton");
+  const [exportSize, setExportSize] = useState("current");
+  const [customExportSize, setCustomExportSize] = useState({ width: 2400, height: 1800 });
+  const [exportBackground, setExportBackground] = useState("studio");
+  const [activeStep, setActiveStep] = useState("project");
+  const [workspaceView, setWorkspaceView] = useState("design");
+  const [activeLayerMode, setActiveLayerMode] = useState("print");
+  const [selectedFaceId, setSelectedFaceId] = useState("front");
+  const [isDirty, setIsDirty] = useState(false);
+  const [renderSettings, setRenderSettings] = useState({
+    shadow: 0.62,
+    exposure: 0.78,
+    paper: "白卡纸 / SBS",
+    finish: "哑光膜",
+    craftType: "gold",
+    craftIntensity: 0.78,
+    showGuides: false,
+  });
+  const [printSettings, setPrintSettings] = useState({ bleedMm: 3, safeMm: 5, unit: "mm", lockRatio: false });
+  const [previewApi, setPreviewApi] = useState(null);
+  const [maskEditor, setMaskEditor] = useState(null);
+  const [desktopMessage, setDesktopMessage] = useState("");
+  const [lastOutputFolder, setLastOutputFolder] = useState("");
+  const [aiSettings, setAiSettings] = useState(null);
+  const [aiWorkspaceMode, setAiWorkspaceMode] = useState("assistant");
+  const [aiForm, setAiForm] = useState({
+    productName: "",
+    productType: "",
+    style: "高端商业包装",
+    mainColor: "",
+    keywords: "",
+    requirements: "",
+  });
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiResult, setAiResult] = useState(null);
+  const [aiApplyFaceId, setAiApplyFaceId] = useState("front");
+  const [aiApplyLayerMode, setAiApplyLayerMode] = useState("print");
+  const [assistantResult, setAssistantResult] = useState("");
+  const [assistantTask, setAssistantTask] = useState("");
+  const [aiMessage, setAiMessage] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiWaitSeconds, setAiWaitSeconds] = useState(0);
+  const [aiTasks, setAiTasks] = useState(() => restoreAiTaskHistory(localStorage.getItem(AI_TASK_STORAGE_KEY)));
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [toasts, setToasts] = useState([]);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [recoveryRecord, setRecoveryRecord] = useState(null);
+  const [exportBusy, setExportBusy] = useState("");
+  const [exportReceipt, setExportReceipt] = useState(null);
+  const desktopApi = window.packagingStudioDesktop || null;
+  const projectHistory = useProjectHistory({ capture: captureHistorySnapshot, restore: restoreHistorySnapshot, limit: 30 });
+  const panelLayout = usePanelLayout();
+
+  const loadedCount = useMemo(() => Object.values(textures).filter(Boolean).length, [textures]);
+  const craftCount = useMemo(() => Object.values(craftLayers).filter(Boolean).length, [craftLayers]);
+  const workflowStatuses = useMemo(() => deriveWorkflowStatuses({
+    dimensions,
+    textures,
+    craftLayers,
+    aiPrompt,
+    assistantResult,
+    aiResult,
+    isDirty,
+  }), [dimensions, textures, craftLayers, aiPrompt, assistantResult, aiResult, isDirty]);
+  const exportPreflight = useMemo(() => runExportPreflight({ dimensions, textures, craftLayers, isDirty, aiResult }), [dimensions, textures, craftLayers, isDirty, aiResult]);
+  const printResult = useMemo(() => evaluatePrintPreflight({ dimensions, textures, ...printSettings }), [dimensions, textures, printSettings]);
+  const selectedBoxType = boxTypes.find((type) => type.id === boxType) || boxTypes[0];
+  const selectedFace = faces.find((face) => face.id === selectedFaceId) || faces[1];
+  const selectedLayer = activeLayerMode === "craft" ? craftLayers[selectedFaceId] : textures[selectedFaceId];
+  const selectedUpdater = activeLayerMode === "craft" ? updateCraftOption : updateTextureOption;
+  const exportPixels = exportSize === "large"
+    ? { width: 3600, height: 2700 }
+    : exportSize === "medium"
+      ? { width: 1800, height: 1350 }
+      : exportSize === "custom"
+        ? customExportSize
+        : null;
+  const pngExportOptions = { size: exportPixels, background: exportBackground };
+  const exportSizeLabel = exportPixels
+    ? `${exportPixels.width} x ${exportPixels.height} px`
+    : "当前画布";
+
+  const projectController = useProjectController({
+    desktopApi, previewApi, pngExportOptions, assetPath, projectHistory, confirmDiscardUnsaved, pushToast,
+    projectName, setProjectName, boxType, setBoxType, dimensions, setDimensions, textures, setTextures,
+    craftLayers, setCraftLayers, projects, setProjects, activeProjectId, setActiveProjectId,
+    renderSettings, setRenderSettings, printSettings, setPrintSettings, exportSize, setExportSize,
+    customExportSize, setCustomExportSize, exportBackground, setExportBackground, selectedFaceId,
+    setSelectedFaceId, setActiveLayerMode, setActiveStep, isDirty, setIsDirty, aiPrompt, setAiPrompt,
+    assistantResult, setAssistantResult, aiResult, aiSettings, recoveryRecord, setRecoveryRecord,
+    setDesktopMessage, setLastOutputFolder,
+  });
+  const {
+    createProjectSnapshot, saveProject, exportProjectFile, importProjectFile, exportProjectFolder,
+    importProjectFolder, createProject, loadSampleProject, loadProject, resetProjectState, restoreRecovery,
+    discardRecovery, deleteProject, openOutputFolder,
+  } = projectController;
+
+  const projectLibrary = useProjectLibrary({
+    desktopApi,
+    previewApi,
+    pngExportOptions,
+    createProjectSnapshot,
+    loadProject,
+    setProjects,
+    activeProjectId,
+    setActiveProjectId,
+    setProjectName,
+    resetProjectState,
+    setIsDirty,
+    pushToast,
+  });
+
+  const autosave = useAutosave({
+    available: projectLibrary.available,
+    activeProjectId,
+    isDirty,
+    projectBusy: projectLibrary.busy,
+    aiBusy,
+    exportBusy,
+    saveCurrent: projectLibrary.saveCurrent,
+  });
+
+  const exportController = useExportController({
+    desktopApi, previewApi, createProjectSnapshot, exportPixels, exportBackground, exportSizeLabel,
+    pngExportOptions, exportPreflight, exportBusy, setExportBusy, setExportReceipt, setExportMenuOpen,
+    setDesktopMessage, setLastOutputFolder, setActiveStep, selectedBoxType, loadedCount, craftCount,
+    dimensions, printSettings, projectName,
+  });
+  const {
+    rememberDownloadsFolder, exportSinglePng, exportMultiViewPng, exportGlb, exportDeliveryZip,
+    exportAiPromptPack, exportDielineSvg, runExportAction,
+  } = exportController;
+
+  const aiController = useAiController({
+    desktopApi, projectHistory, markDirty, rememberDownloadsFolder, projectName, selectedFace,
+    selectedBoxType, aiSettings, setAiSettings, aiWorkspaceMode, setAiWorkspaceMode, aiForm, setAiForm,
+    aiPrompt, setAiPrompt, aiResult, setAiResult, aiApplyFaceId, aiApplyLayerMode, assistantResult,
+    setAssistantResult, setAssistantTask, setAiMessage, setAiBusy, setAiWaitSeconds, aiTasks,
+    setAiTasks, setTextures,
+  });
+  const {
+    currentAiTask, updateAiSetting, updateAiProvider, updateAiForm, saveAiSettings, optimizeAiPrompt,
+    runPackagingAssistant, applyAssistantResultToPrompt, generateAiImage, cancelAiTask, retryAiTask,
+    selectAiTask, applyAiResultToFace, saveAiResultImage,
+  } = aiController;
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setPreviewDimensions(dimensions), 120);
+    return () => window.clearTimeout(timer);
+  }, [dimensions]);
+
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      const key = event.key.toLowerCase();
+      const isTyping = ["INPUT", "TEXTAREA", "SELECT"].includes(event.target?.tagName);
+      if (!isTyping && (event.ctrlKey || event.metaKey) && key === "z") {
+        event.preventDefault();
+        if (event.shiftKey) redoProject();
+        else undoProject();
+        return;
+      }
+      if (!isTyping && (event.ctrlKey || event.metaKey) && key === "y") {
+        event.preventDefault();
+        redoProject();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && key === "s") {
+        event.preventDefault();
+        handleSaveProject();
+      }
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === "e") {
+        event.preventDefault();
+        switchStep("export");
+      }
+      if (!isTyping && !event.ctrlKey && !event.metaKey && !event.altKey && event.key === "?") {
+        event.preventDefault();
+        setHelpOpen(true);
+      }
+      if (event.key === "Escape") {
+        setHelpOpen(false);
+        setExportMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [projectName, projects, activeProjectId, dimensions, textures, craftLayers, renderSettings, exportSize, customExportSize, exportBackground]);
+
+  useEffect(() => {
+    if (!desktopMessage) return;
+    pushToast(desktopMessage, desktopMessage.includes("失败") ? "error" : desktopMessage.includes("正在") ? "busy" : "success");
+  }, [desktopMessage]);
+
+  function markDirty() {
+    setIsDirty(true);
+  }
+
+  function captureHistorySnapshot() {
+    return {
+      projectName, boxType, dimensions, textures: normalizeTextures(textures),
+      craftLayers: normalizeCraftLayers(craftLayers), renderSettings, exportSize,
+      customExportSize, exportBackground, selectedFaceId, activeLayerMode, printSettings,
+    };
+  }
+
+  function restoreHistorySnapshot(snapshot) {
+    setProjectName(snapshot.projectName);
+    setBoxType(snapshot.boxType);
+    setDimensions(snapshot.dimensions);
+    setTextures(normalizeTextures(snapshot.textures));
+    setCraftLayers(normalizeCraftLayers(snapshot.craftLayers));
+    setRenderSettings(snapshot.renderSettings);
+    setPrintSettings(snapshot.printSettings || { bleedMm: 3, safeMm: 5, unit: "mm", lockRatio: false });
+    setExportSize(snapshot.exportSize);
+    setCustomExportSize(snapshot.customExportSize);
+    setExportBackground(snapshot.exportBackground);
+    setSelectedFaceId(snapshot.selectedFaceId);
+    setActiveLayerMode(snapshot.activeLayerMode);
+    setIsDirty(true);
+  }
+
+  function undoProject() {
+    const entry = projectHistory.undo();
+    if (entry) pushToast(`已撤销：${entry.label}`);
+  }
+
+  function redoProject() {
+    const entry = projectHistory.redo();
+    if (entry) pushToast(`已重做：${entry.label}`);
+  }
+
+  function updateGlassPointer(event) {
+    const surface = event.target.closest("button, .top-bar, .workflow-panel, .inspector-panel, .stage-panel, .face-tile, .selected-face-card");
+    if (!surface) return;
+    const rect = surface.getBoundingClientRect();
+    surface.style.setProperty("--glass-x", `${((event.clientX - rect.left) / Math.max(rect.width, 1)) * 100}%`);
+    surface.style.setProperty("--glass-y", `${((event.clientY - rect.top) / Math.max(rect.height, 1)) * 100}%`);
+  }
+
+  function pushToast(message, kind = "success") {
+    const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    setToasts((current) => [...current.slice(-3), { id, message, kind }]);
+    window.setTimeout(() => {
+      setToasts((current) => current.filter((toast) => toast.id !== id));
+    }, kind === "busy" ? 2600 : 4200);
+  }
+
+  function dismissToast(id) {
+    setToasts((current) => current.filter((toast) => toast.id !== id));
+  }
+
+  function confirmDiscardUnsaved(action = "继续") {
+    if (!isDirty) return true;
+    return window.confirm(`当前项目有未保存修改，确定${action}吗？`);
+  }
+
+  function switchStep(stepId) {
+    setWorkspaceView("design");
+    setActiveStep(stepId);
+    if (stepId === "craft") setActiveLayerMode("craft");
+    if (stepId === "print") setActiveLayerMode("print");
+  }
+
+  async function handleSaveProject(forceNew = false) {
+    if (projectLibrary.available) return projectLibrary.saveCurrent(forceNew);
+    saveProject(forceNew);
+    pushToast("项目已保存在当前浏览器中");
+    return null;
+  }
+
+  async function openProjectCenter() {
+    setWorkspaceView("library");
+    if (projectLibrary.available) await projectLibrary.refresh().catch(() => {});
+  }
+
+  async function openVersionHistory(projectId = activeProjectId) {
+    setWorkspaceView("history");
+    await projectLibrary.loadVersions(projectId).catch(() => {});
+  }
+
+  function updateDimension(key, value) {
+    const numeric = Math.max(20, Math.min(1200, Number(value) || 20));
+    projectHistory.checkpoint("盒型尺寸", 600);
+    setDimensions((current) => updateDimensionWithRatio(current, key, numeric, printSettings.lockRatio));
+    markDirty();
+  }
+
+  function updateBoxType(value) {
+    projectHistory.checkpoint("盒型");
+    setBoxType(value);
+    markDirty();
+  }
+
+  function updateRenderSettings(updates) {
+    projectHistory.checkpoint("材质与渲染", 600);
+    setRenderSettings((current) => ({ ...current, ...updates }));
+    markDirty();
+  }
+
+  function updatePrintSettings(updates) {
+    projectHistory.checkpoint("印刷参数", 600);
+    setPrintSettings((current) => ({ ...current, ...updates }));
+    markDirty();
+  }
+
+  function applyBoxDimensionPreset(presetId) {
+    const preset = applyDimensionPreset(presetId);
+    if (!preset) return;
+    projectHistory.checkpoint("尺寸预设");
+    setDimensions(preset);
+    markDirty();
+  }
+
+  function updateExportSize(value) {
+    projectHistory.checkpoint("导出设置");
+    setExportSize(value);
+    markDirty();
+  }
+
+  function updateExportBackground(value) {
+    projectHistory.checkpoint("导出设置");
+    setExportBackground(value);
+    markDirty();
+  }
+
+  function updateCustomExportSize(key, value) {
+    const numeric = Math.max(320, Math.min(8000, Number(value) || 320));
+    projectHistory.checkpoint("导出尺寸", 600);
+    setCustomExportSize((current) => ({ ...current, [key]: numeric }));
+    markDirty();
+  }
+
+  function inferFaceFromFileName(fileName = "") {
+    const normalized = fileName.toLowerCase().replace(/\.[^.]+$/, "");
+    for (const face of faces) {
+      if (faceNameAliases[face.id].some((alias) => normalized.includes(alias))) {
+        return face.id;
+      }
+    }
+    return null;
+  }
+
+  async function assignFileToFace(faceId, file) {
+    if (!file) return;
+    projectHistory.checkpoint("印刷图");
+    const url = await fileToDataUrl(file);
+    const pixelSize = await new Promise((resolve) => {
+      const image = new Image();
+      image.onload = () => resolve({ pixelWidth: image.naturalWidth, pixelHeight: image.naturalHeight });
+      image.onerror = () => resolve({});
+      image.src = url;
+    });
+    setTextures((current) => ({
+      ...current,
+      [faceId]: {
+        name: file.name,
+        url,
+        rotation: current[faceId]?.rotation || 0,
+        flipX: current[faceId]?.flipX || false,
+        flipY: current[faceId]?.flipY || false,
+        fit: current[faceId]?.fit || "cover",
+        scale: current[faceId]?.scale || 1,
+        offsetX: current[faceId]?.offsetX || 0,
+        offsetY: current[faceId]?.offsetY || 0,
+        ...pixelSize,
+      },
+    }));
+    markDirty();
+  }
+
+  async function assignCraftToFace(faceId, file) {
+    if (!file) return;
+    projectHistory.checkpoint("工艺蒙版");
+    const sourceUrl = await fileToDataUrl(file);
+    let url;
+    try {
+      url = await createCraftMaskDataUrl(sourceUrl);
+    } catch (error) {
+      setDesktopMessage(`工艺蒙版转换失败：${error.message}`);
+      return;
+    }
+    setCraftLayers((current) => ({
+      ...current,
+      [faceId]: {
+        name: `${file.name}-mask.png`,
+        url,
+        kind: "mask",
+        rotation: current[faceId]?.rotation || 0,
+        flipX: current[faceId]?.flipX || false,
+        flipY: current[faceId]?.flipY || false,
+        fit: current[faceId]?.fit || "cover",
+        scale: current[faceId]?.scale || 1,
+        offsetX: current[faceId]?.offsetX || 0,
+        offsetY: current[faceId]?.offsetY || 0,
+      },
+    }));
+    markDirty();
+  }
+
+  function createCraftPreset(faceId, preset) {
+    if (!textures[faceId]?.url) {
+      setDesktopMessage("请先为该面设置印刷图，再添加工艺效果");
+      return;
+    }
+    projectHistory.checkpoint("工艺蒙版");
+    setCraftLayers((current) => ({
+      ...current,
+      [faceId]: {
+        name: preset === "border" ? "工艺边框蒙版.png" : "局部高光蒙版.png",
+        url: createCraftPresetDataUrl(preset, faceId, dimensions),
+        kind: "mask",
+        rotation: 0,
+        flipX: false,
+        flipY: false,
+        fit: "cover",
+        scale: 1,
+        offsetX: 0,
+        offsetY: 0,
+      },
+    }));
+    markDirty();
+  }
+
+  function openCraftMaskEditor(faceId) {
+    if (!textures[faceId]?.url) {
+      setDesktopMessage("请先为该面设置印刷图，再编辑工艺蒙版");
+      return;
+    }
+    setMaskEditor({ faceId, initialDataUrl: craftLayers[faceId]?.kind === "mask" ? craftLayers[faceId].url : "" });
+  }
+
+  function saveCraftMaskEditor(dataUrl) {
+    if (!maskEditor) return;
+    projectHistory.checkpoint("工艺蒙版");
+    const { faceId } = maskEditor;
+    setCraftLayers((current) => ({
+      ...current,
+      [faceId]: {
+        name: "自定义工艺蒙版.png",
+        url: dataUrl,
+        kind: "mask",
+        rotation: 0,
+        flipX: false,
+        flipY: false,
+        fit: "cover",
+        scale: 1,
+        offsetX: 0,
+        offsetY: 0,
+      },
+    }));
+    markDirty();
+    setMaskEditor(null);
+  }
+
+  function updateTextureOption(faceId, updates, recordHistory = true) {
+    if (recordHistory) projectHistory.checkpoint("印刷图变换", 600);
+    setTextures((current) => ({
+      ...current,
+      [faceId]: current[faceId] ? { ...current[faceId], ...updates } : current[faceId],
+    }));
+    markDirty();
+  }
+
+  function updateCraftOption(faceId, updates, recordHistory = true) {
+    if (recordHistory) projectHistory.checkpoint("工艺层变换", 600);
+    setCraftLayers((current) => ({
+      ...current,
+      [faceId]: current[faceId] ? { ...current[faceId], ...updates } : current[faceId],
+    }));
+    markDirty();
+  }
+
+  function beginLayerDrag(event) {
+    if (!selectedLayer) return;
+    projectHistory.checkpoint(activeLayerMode === "craft" ? "工艺层拖动" : "印刷图拖动");
+    event.preventDefault();
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      offsetX: selectedLayer.offsetX || 0,
+      offsetY: selectedLayer.offsetY || 0,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function moveLayerDrag(event) {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const deltaX = (event.clientX - drag.startX) / Math.max(1, rect.width);
+    const deltaY = (event.clientY - drag.startY) / Math.max(1, rect.height);
+    selectedUpdater(selectedFaceId, {
+      offsetX: Math.max(-0.5, Math.min(0.5, drag.offsetX + deltaX)),
+      offsetY: Math.max(-0.5, Math.min(0.5, drag.offsetY - deltaY)),
+    }, false);
+  }
+
+  function endLayerDrag(event) {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+  }
+
+  function clearFaceLayer(faceId) {
+    projectHistory.checkpoint(activeLayerMode === "craft" ? "清除工艺层" : "清除印刷图");
+    if (activeLayerMode === "craft") {
+      setCraftLayers((current) => ({ ...current, [faceId]: null }));
+      markDirty();
+      return;
+    }
+    setTextures((current) => ({ ...current, [faceId]: null }));
+    markDirty();
+  }
+
+  function handleMultiUpload(files) {
+    const remainingFaces = new Set(faces.map((face) => face.id));
+    const pendingFiles = Array.from(files).slice(0, faces.length);
+    pendingFiles.forEach((file) => {
+      const matchedFaceId = inferFaceFromFileName(file.name);
+      if (matchedFaceId && remainingFaces.has(matchedFaceId)) {
+        assignFileToFace(matchedFaceId, file);
+        remainingFaces.delete(matchedFaceId);
+      }
+    });
+    pendingFiles.forEach((file) => {
+      const matchedFaceId = inferFaceFromFileName(file.name);
+      if (matchedFaceId) return;
+      const nextFaceId = remainingFaces.values().next().value;
+      if (!nextFaceId) return;
+      assignFileToFace(nextFaceId, file);
+      remainingFaces.delete(nextFaceId);
+    });
+  }
+
+  const windowApi = {
+    minimize: () => desktopApi?.minimizeWindow?.(),
+    toggleMaximize: () => desktopApi?.toggleMaximizeWindow?.(),
+    close: () => desktopApi?.closeWindow?.(),
+  };
+
+  return (
+    <main className={`app-shell ${panelLayout.focusPreview ? "focus-preview" : ""}`} style={{ "--inspector-width": `${panelLayout.inspectorWidth}px` }} onPointerMove={updateGlassPointer}>
+      <header className="app-titlebar">
+        <div className="brand">
+          <div className="logo-mark" aria-hidden="true">
+            <img src={assetPath("app-icon.png")} alt="" />
+          </div>
+          <div>
+            <h1>汪汪队包装生成</h1>
+            <span>WangWang Packaging Studio</span>
+          </div>
+        </div>
+        <div className="titlebar-status">{isDirty ? "有未保存修改" : "已保存"}</div>
+        {desktopApi && (
+          <div className="window-controls">
+            <button type="button" onClick={windowApi.minimize} aria-label="最小化">—</button>
+            <button type="button" onClick={windowApi.toggleMaximize} aria-label="最大化">□</button>
+            <button type="button" onClick={windowApi.close} aria-label="关闭">×</button>
+          </div>
+        )}
+      </header>
+
+      <ProjectToolbar
+        projectName={projectName}
+        exportBusy={exportBusy}
+        exportMenuOpen={exportMenuOpen}
+        onProjectNameChange={(value) => { setProjectName(value); markDirty(); }}
+        onCreateProject={createProject}
+        onSaveProject={() => handleSaveProject()}
+        onSaveProjectAs={() => handleSaveProject(true)}
+        onUndo={undoProject}
+        onRedo={redoProject}
+        canUndo={projectHistory.canUndo}
+        canRedo={projectHistory.canRedo}
+        onLoadSampleProject={loadSampleProject}
+        onOpenProjectLibrary={openProjectCenter}
+        onOpenVersionHistory={() => openVersionHistory()}
+        onOpenHelp={() => setHelpOpen(true)}
+        onToggleExportMenu={() => setExportMenuOpen((open) => !open)}
+        onExportPng={() => runExportAction(exportSinglePng, "导出 PNG")}
+        onExportMultiViewPng={() => runExportAction(exportMultiViewPng, "导出多视角 PNG")}
+        onExportDeliveryZip={() => runExportAction(exportDeliveryZip, "导出客户交付包")}
+        onExportGlb={() => runExportAction(exportGlb, "导出 GLB")}
+        onExportAiPromptPack={() => runExportAction(exportAiPromptPack, "导出 AI 提示词")}
+      />
+      <RecoveryPrompt record={recoveryRecord} onRestore={restoreRecovery} onDiscard={discardRecovery} />
+
+      {workspaceView === "library" && (
+        <ProjectLibraryView
+          available={projectLibrary.available}
+          projects={projects}
+          trash={projectLibrary.trash}
+          activeProjectId={activeProjectId}
+          busy={projectLibrary.busy}
+          error={projectLibrary.error}
+          onBack={() => setWorkspaceView("design")}
+          onRefresh={() => projectLibrary.refresh()}
+          onReadThumbnail={projectLibrary.readThumbnail}
+          onOpen={async (projectId) => {
+            const opened = await projectLibrary.openProject(projectId);
+            if (opened) setWorkspaceView("design");
+          }}
+          onHistory={openVersionHistory}
+          onDuplicate={projectLibrary.duplicateProject}
+          onRename={projectLibrary.renameProject}
+          onTrash={(projectId) => window.confirm("确定将此项目移入回收站吗？") && projectLibrary.trashProject(projectId)}
+          onRestore={projectLibrary.restoreTrash}
+          onDeleteForever={(projectId) => window.confirm("永久删除后无法恢复，确定继续吗？") && projectLibrary.deleteForever(projectId)}
+        />
+      )}
+
+      {workspaceView === "history" && (
+        <VersionHistoryView
+          project={projects.find((project) => project.id === projectLibrary.historyProjectId) || null}
+          versions={projectLibrary.versions}
+          busy={projectLibrary.busy}
+          error={projectLibrary.error}
+          onBack={() => setWorkspaceView("design")}
+          onOpenLibrary={openProjectCenter}
+          onRestore={(versionId) => window.confirm("恢复后当前项目会切换到所选版本，确定继续吗？") && projectLibrary.restoreVersion(projectLibrary.historyProjectId, versionId, false)}
+          onRestoreAsNew={(versionId) => projectLibrary.restoreVersion(projectLibrary.historyProjectId, versionId, true)}
+          onTogglePin={(version) => projectLibrary.toggleVersionPin(projectLibrary.historyProjectId, version)}
+          onDelete={(versionId) => window.confirm("确定删除这个历史版本吗？") && projectLibrary.deleteVersion(projectLibrary.historyProjectId, versionId)}
+        />
+      )}
+
+      {workspaceView === "design" && <WorkflowRail
+        steps={steps}
+        activeStep={activeStep}
+        loadedCount={loadedCount}
+        craftCount={craftCount}
+        dimensions={previewDimensions}
+        statuses={workflowStatuses}
+        onSwitchStep={switchStep}
+      />}
+
+      {workspaceView === "design" && <StagePanel
+        projectName={projectName}
+        boxType={boxType}
+        dimensions={dimensions}
+        textures={textures}
+        craftLayers={craftLayers}
+        renderSettings={{ ...renderSettings, ...printSettings }}
+        exportBackground={exportBackground}
+        activeLayerMode={activeLayerMode}
+        selectedFaceLabel={selectedFace.label}
+        onPreviewReady={setPreviewApi}
+        onResetView={() => previewApi?.resetView()}
+        onSwitchPrint={() => { setActiveLayerMode("print"); setActiveStep("print"); }}
+        onSwitchCraft={() => { setActiveLayerMode("craft"); setActiveStep("craft"); }}
+        focusPreview={panelLayout.focusPreview}
+        onToggleFocusPreview={() => panelLayout.setFocusPreview((current) => !current)}
+      />}
+
+      {workspaceView === "design" && <aside className="inspector-panel">
+        <div className="inspector-resizer" role="separator" aria-label="调整检查器宽度" aria-orientation="vertical" aria-valuemin="300" aria-valuemax="520" aria-valuenow={Math.round(panelLayout.inspectorWidth)} onPointerDown={panelLayout.startResize} />
+        {activeStep === "project" && (
+          <ProjectInspector
+            projects={projects}
+            desktopApi={desktopApi}
+            lastOutputFolder={lastOutputFolder}
+            desktopMessage={desktopMessage}
+            onDeleteProject={(projectId) => {
+              if (!projectLibrary.available) return deleteProject(projectId);
+              if (window.confirm("确定将此项目移入回收站吗？")) return projectLibrary.trashProject(projectId);
+              return null;
+            }}
+            onOpenBox={() => switchStep("box")}
+            onLoadSampleProject={loadSampleProject}
+            onExportProjectFolder={exportProjectFolder}
+            onImportProjectFolder={importProjectFolder}
+            onExportProjectFile={exportProjectFile}
+            onImportProjectFile={importProjectFile}
+            onOpenOutputFolder={openOutputFolder}
+            onLoadProject={(project) => projectLibrary.available ? projectLibrary.openProject(project.id) : loadProject(project)}
+            autosave={autosave}
+          />
+        )}
+
+        {activeStep === "box" && (
+          <BoxInspector
+            boxType={boxType}
+            boxTypes={boxTypes}
+            dimensions={dimensions}
+            renderSettings={renderSettings}
+            printSettings={printSettings}
+            printResult={printResult}
+            onBoxTypeChange={updateBoxType}
+            onDimensionChange={updateDimension}
+            onRenderSettingChange={updateRenderSettings}
+            onPrintSettingsChange={updatePrintSettings}
+            onApplyDimensionPreset={applyBoxDimensionPreset}
+          />
+        )}
+
+        {activeStep === "ai" && (
+          <AiInspector
+            desktopApi={desktopApi}
+            aiSettings={aiSettings}
+            aiBusy={aiBusy}
+            workspaceMode={aiWorkspaceMode}
+            aiForm={aiForm}
+            aiPrompt={aiPrompt}
+            aiResult={aiResult}
+            assistantResult={assistantResult}
+            assistantTask={assistantTask}
+            aiMessage={aiMessage}
+            aiWaitSeconds={aiWaitSeconds}
+            projectName={projectName}
+            selectedFace={selectedFace}
+            faces={faces}
+            aiApplyFaceId={aiApplyFaceId}
+            aiApplyLayerMode={aiApplyLayerMode}
+            onUpdateAiSetting={updateAiSetting}
+            onUpdateAiProvider={updateAiProvider}
+            onSaveAiSettings={saveAiSettings}
+            onWorkspaceModeChange={setAiWorkspaceMode}
+            onUpdateAiForm={updateAiForm}
+            onOptimizePrompt={optimizeAiPrompt}
+            onGenerateImage={generateAiImage}
+            onRunPackagingAssistant={runPackagingAssistant}
+            onApplyAssistantResult={applyAssistantResultToPrompt}
+            onPromptChange={setAiPrompt}
+            onApplyResult={applyAiResultToFace}
+            onAiApplyFaceChange={setAiApplyFaceId}
+            onAiApplyLayerModeChange={setAiApplyLayerMode}
+            onSaveAiResult={saveAiResultImage}
+            aiTasks={aiTasks}
+            currentAiTask={currentAiTask}
+            onCancelAiTask={cancelAiTask}
+            onRetryAiTask={retryAiTask}
+            onSelectAiTask={selectAiTask}
+          />
+        )}
+        {(activeStep === "print" || activeStep === "craft") && (
+          <PrintCraftInspector
+            activeLayerMode={activeLayerMode}
+            faces={faces}
+            textures={textures}
+            craftLayers={craftLayers}
+            selectedFaceId={selectedFaceId}
+            selectedFace={selectedFace}
+            selectedLayer={selectedLayer}
+            renderSettings={renderSettings}
+            onSelectFace={setSelectedFaceId}
+            onMultiUpload={handleMultiUpload}
+            onLayerPointerDown={beginLayerDrag}
+            onLayerPointerMove={moveLayerDrag}
+            onLayerPointerEnd={endLayerDrag}
+            onAssignPrint={assignFileToFace}
+            onAssignCraft={assignCraftToFace}
+            onCreateCraftPreset={createCraftPreset}
+            onOpenCraftMaskEditor={openCraftMaskEditor}
+            onOpenPrintEditor={() => { setActiveLayerMode("print"); setActiveStep("print"); }}
+            onUpdateLayer={selectedUpdater}
+            onClearLayer={clearFaceLayer}
+            onRenderSettingChange={updateRenderSettings}
+          />
+        )}
+        {maskEditor && <CraftMaskEditor faceLabel={faces.find((face) => face.id === maskEditor.faceId)?.label || "当前面"} aspect={({ top: dimensions.length / dimensions.width, bottom: dimensions.length / dimensions.width, front: dimensions.length / dimensions.height, back: dimensions.length / dimensions.height, right: dimensions.width / dimensions.height, left: dimensions.width / dimensions.height })[maskEditor.faceId] || 1} initialDataUrl={maskEditor.initialDataUrl} onSave={saveCraftMaskEditor} onClose={() => setMaskEditor(null)} />}
+        {activeStep === "export" && (
+          <ExportInspector
+            exportSize={exportSize}
+            customExportSize={customExportSize}
+            exportBackground={exportBackground}
+            exportSizeLabel={exportSizeLabel}
+            selectedBoxTypeLabel={selectedBoxType.label}
+            dimensions={dimensions}
+            loadedCount={loadedCount}
+            craftCount={craftCount}
+            desktopApi={desktopApi}
+            lastOutputFolder={lastOutputFolder}
+            desktopMessage={desktopMessage}
+            exportBusy={exportBusy}
+            preflight={exportPreflight}
+            exportReceipt={exportReceipt}
+            onNavigateToIssue={switchStep}
+            onExportSizeChange={updateExportSize}
+            onCustomExportSizeChange={updateCustomExportSize}
+            onExportBackgroundChange={updateExportBackground}
+            onExportPng={() => runExportAction(exportSinglePng, "导出 PNG")}
+            onExportMultiViewPng={() => runExportAction(exportMultiViewPng, "导出多视角 PNG")}
+            onExportDeliveryZip={() => runExportAction(exportDeliveryZip, "导出客户交付包")}
+            onExportAiPromptPack={() => runExportAction(exportAiPromptPack, "导出 AI 方案提示词")}
+            onExportGlb={() => runExportAction(exportGlb, "导出 3D 模型 GLB")}
+            onExportDielineSvg={() => runExportAction(exportDielineSvg, "导出刀版 SVG")}
+            onOpenOutputFolder={openOutputFolder}
+          />
+        )}
+      </aside>}
+      {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
+      <ToastStackPanel toasts={toasts} onDismiss={dismissToast} />
+    </main>
+  );
+}
+
+createRoot(document.getElementById("root")).render(<App />);

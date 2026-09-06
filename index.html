@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <title>汪汪队包装生成 | WangWang Packaging Studio</title>
+    <style>
+      :root { background: #17191d; color: #ecebe7; font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", Arial, sans-serif; }
+      body { margin: 0; background: #17191d; }
+      .boot-screen { display: grid; place-items: center; min-height: 100vh; background: radial-gradient(680px circle at 50% 48%, #30343a 0%, #1d2024 60%, #17191d 100%); }
+      .boot-mark { display: grid; grid-template-columns: 10px auto; align-items: center; gap: 12px; color: #d6d6d1; font-size: 14px; }
+      .boot-mark::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: #e1e0da; box-shadow: 0 0 0 6px rgba(225,224,218,.10); }
+    </style>
+  </head>
+  <body>
+    <div id="root"><div class="boot-screen"><div class="boot-mark">正在准备 3D 工作台</div></div></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

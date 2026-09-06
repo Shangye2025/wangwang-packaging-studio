@@ -1,0 +1,71 @@
+{
+  "name": "packaging-studio-mvp",
+  "version": "0.1.0",
+  "productName": "汪汪队包装生成",
+  "description": "汪汪队包装生成 / WangWang Packaging Studio desktop packaging render tool.",
+  "license": "MIT",
+  "main": "electron/main.cjs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5174",
+    "build": "vite build",
+    "desktop": "electron electron/main.cjs",
+    "desktop:build": "pnpm run build && electron electron/main.cjs",
+    "desktop:smoke": "pnpm run build && powershell -NoProfile -ExecutionPolicy Bypass -File tools\\run_electron_smoke.ps1",
+    "verify:ai": "node tools/verify_ai_providers.mjs",
+    "pack:manual-win": "pnpm run build && node tools/create_manual_win_package.mjs",
+    "packaged:smoke": "set ELECTRON_SMOKE_TEST=1&& release\\WangWangPackagingStudio-win32-x64\\WangWangPackagingStudio.exe",
+    "pack:win-folder": "pnpm run build && electron-packager . WangWangPackagingStudio --platform=win32 --arch=x64 --out=release --overwrite --asar --icon=build/icon.ico --ignore=release --ignore=screenshots --ignore=test-downloads --ignore=reports",
+    "pack:dir": "pnpm run build && electron-builder --win --x64 --dir",
+    "dist:win": "pnpm run build && electron-builder --win nsis --x64",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "@vitejs/plugin-react": "^4.7.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "three": "^0.178.0",
+    "vite": "^7.0.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.0.2",
+    "electron": "^43.0.0",
+    "electron-builder": "^26.15.3",
+    "playwright-core": "^1.61.1"
+  },
+  "build": {
+    "appId": "com.packagingstudio.mvp",
+    "productName": "汪汪队包装生成",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "src/domain/project-library.js",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "汪汪队包装生成"
+    },
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}"
+  }
+}
