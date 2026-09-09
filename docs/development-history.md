@@ -394,7 +394,9 @@
 
 ### 代表性提交
 
-本节将在文档提交完成后由后续提交补充真实哈希，不预填尚未生成的提交。
+- `6f6affeffa57943db139aa3694e1334e7b5af462`：docs: add traceable project history and evidence。
+
+该提交新增证据化README、开发历程、三份设计规格、脱敏运行记录和文档自动校验。
 
 ### 阶段结果
 
@@ -410,7 +412,7 @@
 - 透明PNG为1,401,331字节且四角透明；
 - GLB为909,124字节，包含15张嵌入图片和19个材质；
 - 客户交付ZIP包含21项；
-- 文档校验检查13份公开Markdown，解析到1个真实提交、39个源码文件、18个测试文件、78个仓库路径和6个本地Markdown链接；
+- 文档校验检查13份公开Markdown，解析到2个真实提交、39个源码文件、18个测试文件、78个仓库路径和6个本地Markdown链接；
 - 本机绝对路径和疑似凭证均为0。
 
 Python命令`python -m pytest -q`和`python -m ruff check src tests`不适用，因为项目没有Python源码或Python测试。对应验证使用Node.js脚本和Playwright执行。
@@ -420,8 +422,9 @@ Python命令`python -m pytest -q`和`python -m ruff check src tests`不适用，
 | 日期 | 提交 | 类型 | 内容 | 影响模块 | 验证 |
 |---|---|---|---|---|---|
 | 2026-09-07 | `478817b874679ff368745005609f232679065b0a` | chore | 首次整理并公开源码 | 全仓库 | 构建、领域测试、凭证扫描 |
+| 2026-09-10 | `6f6affeffa57943db139aa3694e1334e7b5af462` | docs | 建立证据化README和开发历程 | 文档、验证脚本 | 文档追溯校验、18个验证脚本 |
 
-说明：当前只有一个历史提交可作为已存在的Git证据。2026-07阶段不虚构提交哈希。
+说明：2026-07阶段发生在Git初始化之前，因此不虚构提交哈希。
 
 ## 功能、代码与测试追踪矩阵
 
@@ -463,7 +466,7 @@ Python命令`python -m pytest -q`和`python -m ruff check src tests`不适用，
 
 2026-09-10已执行`tools/verify_document_traceability.mjs`。结果为：
 
-- 引用1个可解析的真实Git提交；
+- 引用2个可解析的真实Git提交；
 - 引用39个存在的源码文件；
 - 引用18个存在的测试文件；
 - 检查13份公开Markdown中的绝对路径和凭证模式；
