@@ -61,8 +61,8 @@ for (const [document, content] of contents) {
     const hash = match[1];
     if (!/^[0-9a-f]{7,40}$/i.test(hash)) continue;
     try {
-      execFileSync("git", ["cat-file", "-e", `${hash}^{commit}`], { cwd: root, stdio: "ignore" });
-      commits.add(hash);
+      const resolvedHash = execFileSync("git", ["rev-parse", `${hash}^{commit}`], { cwd: root, encoding: "utf8" }).trim();
+      commits.add(resolvedHash);
     } catch {
       fail(`${document}: commit cannot be resolved: ${hash}`);
     }
@@ -79,6 +79,20 @@ for (const [document, content] of contents) {
       fail(`${document}: local link escapes the repository: ${target}`);
     } else if (!fs.existsSync(resolved)) {
       fail(`${document}: local link target does not exist: ${target}`);
+    }
+  }
+
+  for (const match of content.matchAll(/<(?:img|a)\b[^>]*(?:src|href)="([^"]+)"[^>]*>/gi)) {
+    const target = match[1].trim();
+    if (!target || /^(?:https?:|mailto:|#)/i.test(target)) continue;
+    const cleanTarget = decodeURIComponent(target.split("#")[0]);
+    const resolved = path.resolve(root, path.dirname(document), cleanTarget);
+    const relative = path.relative(root, resolved).replace(/\\/g, "/");
+    localLinks.add(`${document} -> ${cleanTarget}`);
+    if (relative.startsWith("../") || path.isAbsolute(relative)) {
+      fail(`${document}: local HTML link escapes the repository: ${target}`);
+    } else if (!fs.existsSync(resolved)) {
+      fail(`${document}: local HTML link target does not exist: ${target}`);
     }
   }
 }

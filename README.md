@@ -1,8 +1,58 @@
-# 汪汪队包装生成
+<p align="center">
+  <img src="public/app-icon.png" width="104" alt="汪汪队包装生成图标">
+</p>
 
-**WangWang Packaging Studio**
+<h1 align="center">汪汪队包装生成</h1>
 
-> 一款在 Windows 本地完成六面包装贴图、工艺模拟、3D检查、项目留档与交付导出的开源桌面工具。
+<p align="center"><strong>WangWang Packaging Studio</strong></p>
+
+<p align="center">
+  在 Windows 本地完成六面包装贴图、工艺模拟、3D检查、项目留档与交付导出。
+</p>
+
+<p align="center">
+  <a href="https://github.com/Elana-va/wangwang-packaging-studio/actions"><img alt="Build" src="https://img.shields.io/badge/build-local_verified-2ea44f"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-f1f1f1"></a>
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows-0078d4">
+  <img alt="Status" src="https://img.shields.io/badge/status-MVP%20%2F%20trial-f59e0b">
+  <img alt="Tests" src="https://img.shields.io/badge/browser_checks-57%20passed-2ea44f">
+</p>
+
+<p align="center">
+  <a href="#从这里开始">从这里开始</a> ·
+  <a href="#3-完整功能与证据">功能证据</a> ·
+  <a href="docs/development-history.md">完整开发历程</a> ·
+  <a href="docs/使用说明书.md">使用说明</a> ·
+  <a href="CONTRIBUTING.md">参与贡献</a>
+</p>
+
+---
+
+## 从这里开始
+
+这不是源码镜像，也不是只发布更新公告的页面。仓库持续记录产品为什么这样做、功能实际走到哪里、哪些问题返工过，以及每项能力如何回到源码和测试。
+
+> [阅读完整开发历程：从浏览器MVP、桌面化、AI可用性返工，到项目库与开源发布](docs/development-history.md)
+
+| 入口 | 适合谁 | 内容 |
+|---|---|---|
+| [5分钟启动](#9-安装测试与运行) | 第一次使用 | 安装、验证、启动和安全试运行 |
+| [功能与证据](#3-完整功能与证据) | 用户、开发者 | 输入、处理、输出、状态、源码和测试 |
+| [开发历程](docs/development-history.md) | 维护者、贡献者 | 真实需求、决策、失败、返工和提交 |
+| [使用说明书](docs/使用说明书.md) | 软件用户 | 从盒型、贴图、工艺到导出的完整操作 |
+| [当前边界](#10-当前状态限制与计划) | 所有人 | 实验性能力、不支持项和已知风险 |
+
+## 目前走到哪里
+
+| 时间 | 可追溯阶段 | 当前结果 | 公开证据 |
+|---|---|---|---|
+| 2026-07-07 | 浏览器MVP | 建立六面贴图、3D预览和无假按钮原则 | [功能对照清单](docs/功能对照清单.md) |
+| 2026-07-08 | 产品边界 | 不替代专业印前，聚焦本地预览与交付 | [竞品分析](docs/市场竞品分析与优化建议.md) |
+| 2026-07-09 | 桌面化 | 增加Electron、项目交换和真实性核查 | [真实性报告](docs/功能真实性检验报告.md) |
+| 2026-07-11—12 | UI与AI返工 | 修复滚动、遮挡、原生下拉和模型闪黑体验 | [开发历程](docs/development-history.md#2026-07-11至2026-07-12玻璃界面与ai可用性返工) |
+| 2026-07-13—14 | 可靠性 | 项目库、版本、缩略图、自动保存和密钥保护 | [设计规格](docs/superpowers/specs/2026-07-13-project-library-version-history-design.md) |
+| 2026-09-07 | 首次开源 | 建立公开仓库和首个可验证Git快照 | [`478817b`](https://github.com/Elana-va/wangwang-packaging-studio/commit/478817b874679ff368745005609f232679065b0a) |
+| 2026-09-10 | 证据化文档 | README、开发日志与自动追溯校验 | [`6f6affe`](https://github.com/Elana-va/wangwang-packaging-studio/commit/6f6affeffa57943db139aa3694e1334e7b5af462) |
 
 当前版本为 **MVP / 试运行版**，不是生产级结构设计或印前制版系统。下文使用以下证据标记：
 
