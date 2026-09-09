@@ -8,8 +8,11 @@ out/
 
 # Runtime and local test output
 test-downloads/
-reports/
-docs/superpowers/
+reports/*
+!reports/mvp_verification_report.md
+docs/superpowers/*
+!docs/superpowers/specs/
+!docs/superpowers/specs/*.md
 design-qa.md
 dev-server.log
 task-*-desktop-smoke.log

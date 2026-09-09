@@ -483,8 +483,8 @@ try {
     "",
     "## Artifacts",
     "",
-    `- Screenshots: ${screenshotsDir}`,
-    `- Downloads: ${downloadsDir}`,
+    "- Screenshots: `screenshots/`",
+    "- Downloads: local ignored directory `test-downloads/`",
   ].join("\n");
   fs.writeFileSync(path.join(reportsDir, "mvp_verification_report.md"), report, "utf8");
   if (failed > 0) process.exitCode = 1;
