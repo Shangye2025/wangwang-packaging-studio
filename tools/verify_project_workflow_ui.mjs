@@ -131,7 +131,8 @@ try {
   }
   assert.equal(entries.get("assets/print/front.jpg").readUInt16BE(0), 0xffd8);
   assert.equal(entries.get("model/packaging-model.glb").subarray(0, 4).toString(), "glTF");
-  assert.equal(entries.get("dieline/print-dieline-1to1.pdf").subarray(0, 5).toString(), "%PDF-");
+  assert.equal(entries.get("proof/overlay.pdf").subarray(0, 5).toString(), "%PDF-");
+  assert.equal(entries.get("proof/overlay.png").subarray(1, 4).toString(), "PNG");
   assert.match(entries.get("index.html").toString(), /包装 &lt;春季&gt;/);
   assert.equal(JSON.parse(entries.get("project/project.json")).project.dielineTemplate, "rsc-0201");
   const views = [...entries].filter(([name]) => name.startsWith("views/"));

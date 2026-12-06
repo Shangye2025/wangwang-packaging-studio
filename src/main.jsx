@@ -8,7 +8,7 @@ import { FaceGrid as FaceGridPanel } from "./components/FaceGrid.jsx";
 import { ExportInspector } from "./components/ExportInspector.jsx";
 import { HelpModal } from "./components/HelpModal.jsx";
 import { SheetAlignDialog } from "./components/SheetAlignDialog.jsx";
-import { decodeSheetFile, splitSheetToFaces } from "./utils/sheet-import.js";
+import { decodeFaceFile, decodeSheetFile, splitSheetToFaces } from "./utils/sheet-import.js";
 import { ProjectInspector } from "./components/ProjectInspector.jsx";
 import { ProjectLibraryView } from "./components/ProjectLibraryView.jsx";
 import { VersionHistoryView } from "./components/VersionHistoryView.jsx";
@@ -23,7 +23,8 @@ import { runExportPreflight } from "./domain/export-preflight.js";
 import { applyDimensionPreset, evaluatePrintPreflight, updateDimensionWithRatio } from "./domain/print-preflight.js";
 import { computeDimensionTriple, defaultTemplateForBoxType, getDielineTemplate } from "./domain/dieline-engine.js";
 import { applyThemeToDocument, getThemeById, readSavedThemeId } from "./domain/themes.js";
-import { decodeImageFile } from "./utils/image-decoder.js";
+import { captureOriginal, referencedOriginals, restoreOriginals } from "./utils/source-assets.js";
+import { DEFAULT_EXPORT_COLOR, normalizeExportColorSettings } from "./utils/color-profile.js";
 import { AI_TASK_STORAGE_KEY, restoreAiTaskHistory } from "./domain/ai-task-history.js";
 import { useProjectHistory } from "./hooks/useProjectHistory.js";
 import { usePanelLayout } from "./hooks/usePanelLayout.js";
@@ -32,6 +33,8 @@ import { useProjectLibrary } from "./hooks/useProjectLibrary.js";
 import { useAutosave } from "./hooks/useAutosave.js";
 import { useAiController } from "./hooks/useAiController.js";
 import { useExportController } from "./hooks/useExportController.js";
+import { useExportMonitor } from "./hooks/useExportMonitor.js";
+import { ExportProgress } from "./components/ExportProgress.jsx";
 import {
   boxTypes,
   createCraftMaskDataUrl,
@@ -75,6 +78,7 @@ function App() {
   const [exportSize, setExportSize] = useState("current");
   const [customExportSize, setCustomExportSize] = useState({ width: 2400, height: 1800 });
   const [exportBackground, setExportBackground] = useState("studio");
+  const [exportColor, setExportColor] = useState(DEFAULT_EXPORT_COLOR);
   const [activeStep, setActiveStep] = useState("project");
   const [workspaceView, setWorkspaceView] = useState("design");
   const [activeLayerMode, setActiveLayerMode] = useState("print");
@@ -133,18 +137,31 @@ function App() {
   const [boardFillColor, setBoardFillColor] = useState("#f5efe4");
   const [sheetArtworkUrl, setSheetArtworkUrl] = useState("");
   const [sheetArtworkSignature, setSheetArtworkSignature] = useState("");
+  const [sourceFiles, setSourceFiles] = useState({});
+  const [sheetSource, setSheetSource] = useState(null);
+  const retainedSources = useMemo(() => referencedOriginals(sourceFiles, sheetSource, textures, craftLayers),
+    [sourceFiles, sheetSource, textures, craftLayers]);
+  useEffect(() => {
+    const ids = Object.keys(retainedSources);
+    if (ids.length < Object.keys(sourceFiles).length) {
+      setSourceFiles(current => current === sourceFiles ? Object.fromEntries(ids.map(id => [id, current[id]])) : current);
+    }
+  }, [retainedSources, sourceFiles]);
   const [sheetImport, setSheetImport] = useState(null);
   const [sheetImportBusy, setSheetImportBusy] = useState(false);
   const [dielineOptions, setDielineOptions] = useState(defaultDielineOptions);
   const projectStructure = useMemo(() => ({
     dielineTemplate, dimMode, boardThickness, boardFillColor, sheetArtworkUrl, sheetArtworkSignature, dielineOptions,
-  }), [dielineTemplate, dimMode, boardThickness, boardFillColor, sheetArtworkUrl, sheetArtworkSignature, dielineOptions]);
+    stageView, boxOpenAmount, sheetSource, sourceFiles: retainedSources,
+  }), [dielineTemplate, dimMode, boardThickness, boardFillColor, sheetArtworkUrl, sheetArtworkSignature, dielineOptions, stageView, boxOpenAmount, sheetSource, retainedSources]);
   const stageSettings = useMemo(() => ({ ...renderSettings, ...printSettings, boardFillColor }), [renderSettings, printSettings, boardFillColor]);
   const sheetLayoutParams = useMemo(() => ({
     boxType, templateId: dielineTemplate, dimensions, dimMode, boardThickness,
     bleedMm: printSettings.bleedMm, safeMm: printSettings.safeMm, includeFlaps: dielineOptions.includeFlaps,
   }), [boxType, dielineTemplate, dimensions, dimMode, boardThickness, printSettings.bleedMm, printSettings.safeMm, dielineOptions.includeFlaps]);
   const saveShortcutRef = useRef(null);
+  const openShortcutRef = useRef(null);
+  const projectFileInputRef = useRef(null);
   const saveAndCloseRef = useRef(null);
   const desktopApi = window.packagingStudioDesktop || null;
   const currentTheme = useMemo(() => getThemeById(themeId), [themeId]);
@@ -187,7 +204,7 @@ function App() {
     projectName, setProjectName, boxType, setBoxType, dimensions, setDimensions, textures, setTextures,
     craftLayers, setCraftLayers, projects, setProjects, activeProjectId, setActiveProjectId,
     renderSettings, setRenderSettings, printSettings, setPrintSettings, exportSize, setExportSize,
-    customExportSize, setCustomExportSize, exportBackground, setExportBackground, selectedFaceId,
+    customExportSize, setCustomExportSize, exportBackground, setExportBackground, exportColor, setExportColor, selectedFaceId,
     setSelectedFaceId, setActiveLayerMode, setActiveStep, isDirty, setIsDirty, aiPrompt, setAiPrompt,
     assistantResult, setAssistantResult, aiResult, aiSettings, recoveryRecord, setRecoveryRecord,
     setDesktopMessage, setLastOutputFolder,
@@ -224,19 +241,22 @@ function App() {
   });
 
   saveShortcutRef.current = handleSaveProject;
+  openShortcutRef.current = chooseProjectFile;
 
+  const exportMonitor = useExportMonitor(desktopApi);
   const exportController = useExportController({
-    desktopApi, previewApi, createProjectSnapshot, exportPixels, exportBackground, exportSizeLabel,
+    monitor: exportMonitor,
+    desktopApi, previewApi, createProjectSnapshot, exportPixels, exportBackground, exportSizeLabel, exportColor,
     pngExportOptions, exportPreflight, exportBusy, setExportBusy, setExportReceipt, setExportMenuOpen,
-    setDesktopMessage, setLastOutputFolder, setActiveStep, selectedBoxType, boxType,
+    setDesktopMessage, pushToast, setLastOutputFolder, setActiveStep, selectedBoxType, boxType,
     dielineTemplate, dimMode, boardThickness, boardFillColor, sheetArtworkUrl, sheetArtworkSignature, textures,
     craftLayers, renderSettings, dielineOptions, loadedCount, craftCount,
     dimensions, printSettings, projectName,
   });
   const {
-    rememberDownloadsFolder, exportSinglePng, exportMultiViewPng, exportGlb, exportDeliveryZip,
-    exportAiPromptPack, exportDielineSvg, exportDielinePdf, exportDielinePng, exportDielineDxf,
-    runExportAction,
+    rememberDownloadsFolder, exportSinglePng, exportSingleCmykTiff, exportMultiViewPng, exportGlb, exportDeliveryZip, exportPressZip,
+    exportAiPromptPack, exportDielineSvg, exportDielinePdf, exportDielineTiff, exportDielinePng, exportDielineDxf,
+    runExportAction, exportEditableZip,
   } = exportController;
 
   const aiController = useAiController({
@@ -308,6 +328,13 @@ function App() {
       }
       const key = event.key.toLowerCase();
       const isTyping = ["INPUT", "TEXTAREA", "SELECT"].includes(event.target?.tagName);
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && key === "o") {
+        event.preventDefault();
+        if (event.repeat) return;
+        if (isTyping) flushSync(() => event.target.blur());
+        openShortcutRef.current?.();
+        return;
+      }
       if (!isTyping && (event.ctrlKey || event.metaKey) && key === "z") {
         event.preventDefault();
         if (event.shiftKey) redoProject();
@@ -368,7 +395,7 @@ function App() {
     return {
       ...projectStructure, projectName, boxType, dimensions, textures: normalizeTextures(textures),
       craftLayers: normalizeCraftLayers(craftLayers), renderSettings, exportSize,
-      customExportSize, exportBackground, selectedFaceId, activeLayerMode, printSettings,
+      customExportSize, exportBackground, exportColor, selectedFaceId, activeLayerMode, printSettings,
     };
   }
 
@@ -384,8 +411,13 @@ function App() {
     setBoardFillColor(/^#[0-9a-f]{6}$/i.test(snapshot.boardFillColor) ? snapshot.boardFillColor : "#f5efe4");
     setSheetArtworkUrl(snapshot.sheetArtworkUrl || "");
     setSheetArtworkSignature(snapshot.sheetArtworkSignature || "");
+    setSourceFiles(restoreOriginals(snapshot));
+    setSheetSource(snapshot.sheetSource || null);
     setDielineOptions({ ...defaultDielineOptions, ...snapshot.dielineOptions });
-    if (resetPose) setBoxOpenDirect(0);
+    if (resetPose) {
+      setStageView(["2d", "split"].includes(snapshot.stageView) ? snapshot.stageView : "3d");
+      setBoxOpenDirect(snapshot.boxOpenAmount ?? 0);
+    }
   }
 
   function changeStructureSetting(label, current, next, setter) {
@@ -410,6 +442,7 @@ function App() {
     setExportSize(snapshot.exportSize);
     setCustomExportSize(snapshot.customExportSize);
     setExportBackground(snapshot.exportBackground);
+    setExportColor(normalizeExportColorSettings(snapshot.exportColor));
     setSelectedFaceId(snapshot.selectedFaceId);
     setActiveLayerMode(snapshot.activeLayerMode);
     setIsDirty(true);
@@ -462,6 +495,18 @@ function App() {
     return saveProject(forceNew);
   }
 
+  async function openProjectFileForEditing(file) {
+    if (await importProjectFile(file)) {
+      switchStep("box");
+    }
+  }
+
+  function chooseProjectFile() {
+    if (projectController.openingFile || exportBusy) return;
+    if (desktopApi?.openProjectFile) openProjectFileForEditing();
+    else projectFileInputRef.current?.click();
+  }
+
   async function openProjectCenter() {
     setWorkspaceView("library");
     if (projectLibrary.available) await projectLibrary.refresh().catch(() => {});
@@ -497,16 +542,29 @@ function App() {
     markDirty();
   }
 
+  async function decodeWithOriginal(file) {
+    const decoded = await decodeFaceFile(file);
+    const original = await captureOriginal(file, decoded.convertedFrom ? undefined : decoded.url);
+    const { originalPdfWidthMm, originalPdfHeightMm, sourcePage, sourcePixelWidth, sourcePixelHeight } = decoded;
+    return { ...decoded, original, source: { sourceFileId: original.id, sourceKind: "face",
+      originalPdfWidthMm, originalPdfHeightMm, sourcePage, sourcePixelWidth, sourcePixelHeight } };
+  }
+
+  function rememberOriginal(original) {
+    setSourceFiles(current => current[original.id] ? current : { ...current, [original.id]: original });
+  }
+
   async function quickFillAllFaces(file) {
     if (!file) return;
     let decoded;
     try {
-      decoded = await decodeImageFile(file);
+      decoded = await decodeWithOriginal(file);
     } catch (error) {
       pushToast(error.message || "图片解析失败", "error");
       return;
     }
     projectHistory.checkpoint("单图一键铺满六面");
+    rememberOriginal(decoded.original);
     setTextures((current) =>
       Object.fromEntries(
         faces.map((face) => [
@@ -514,6 +572,7 @@ function App() {
           {
             name: file.name,
             url: decoded.url,
+            ...decoded.source,
             rotation: current[face.id]?.rotation || 0,
             flipX: false,
             flipY: false,
@@ -539,7 +598,9 @@ function App() {
     pushToast("正在解析展开图，请稍候...", "busy");
     try {
       const sheet = await decodeSheetFile(file);
-      setSheetImport(sheet);
+      const original = await captureOriginal(file, sheet.kind === "图片" ? sheet.source.src : undefined);
+      setSheetImport({ ...sheet, original, rotation: 0,
+        originalPdfWidthMm: sheet.physicalWidthMm, originalPdfHeightMm: sheet.physicalHeightMm });
       if (sheet.pageCount > 1) pushToast(`PDF 共 ${sheet.pageCount} 页，已使用第 1 页进行对齐`, "busy");
     } catch (error) {
       pushToast(error.message || "展开图解析失败", "error");
@@ -555,12 +616,19 @@ function App() {
     try {
       const result = splitSheetToFaces(sheet, layout, placement, { keepSheet });
       projectHistory.checkpoint("导入整张展开图");
+      rememberOriginal(sheet.original);
+      setSheetSource({ id: sheet.original.id, page: 1, rotation: sheet.rotation || 0,
+        x: placement.x, y: placement.y, w: placement.w, sourceWidth: sheet.width, sourceHeight: sheet.height,
+        originalPdfWidthMm: sheet.originalPdfWidthMm, originalPdfHeightMm: sheet.originalPdfHeightMm,
+        layoutSignature: result.signature, keepSheet });
       setTextures((current) => {
         const next = { ...current };
         for (const [faceId, tex] of Object.entries(result.textures)) {
           next[faceId] = {
             name: `${sheet.name} · ${faces.find((f) => f.id === faceId)?.label || faceId}`,
-            url: tex.url,
+            ...tex,
+            sourceFileId: sheet.original.id,
+            sourceKind: "sheet",
             rotation: 0,
             flipX: false,
             flipY: false,
@@ -568,8 +636,6 @@ function App() {
             scale: 1,
             offsetX: 0,
             offsetY: 0,
-            pixelWidth: tex.pixelWidth,
-            pixelHeight: tex.pixelHeight,
           };
         }
         return next;
@@ -596,9 +662,15 @@ function App() {
 
   function clearSheetArtwork() {
     projectHistory.checkpoint("清除整版图");
+    setSheetSource(current => current ? { ...current, keepSheet: false } : null);
     markDirty();
     setSheetArtworkUrl("");
     setSheetArtworkSignature("");
+    setTextures(current => Object.fromEntries(Object.entries(current).map(([id, layer]) => {
+      if (!layer?.lidSkirt && !layer?.sheetSourceDpi) return [id, layer];
+      const { lidSkirt, sheetSourceDpi, ...face } = layer;
+      return [id, face];
+    })));
   }
 
   function updateRenderSettings(updates) {
@@ -633,6 +705,12 @@ function App() {
     markDirty();
   }
 
+  function updateExportColor(next) {
+    projectHistory.checkpoint("导出色彩设置", 400);
+    setExportColor(normalizeExportColorSettings(next));
+    markDirty();
+  }
+
   function updateCustomExportSize(key, value) {
     const numeric = Math.max(320, Math.min(8000, Number(value) || 320));
     projectHistory.checkpoint("导出尺寸", 600);
@@ -654,18 +732,22 @@ function App() {
     if (!file) return;
     let decoded;
     try {
-      decoded = await decodeImageFile(file);
+      decoded = await decodeWithOriginal(file);
     } catch (error) {
       pushToast(error.message || "图片解析失败", "error");
       return;
     }
     projectHistory.checkpoint("印刷图");
+    rememberOriginal(decoded.original);
     setTextures((current) => ({
       ...current,
       [faceId]: {
         name: file.name,
         url: decoded.url,
+        ...decoded.source,
         rotation: current[faceId]?.rotation || 0,
+        ...(sheetArtworkUrl && current[faceId]?.lidSkirt ? { lidSkirt: current[faceId].lidSkirt } : {}),
+        ...(sheetArtworkUrl && current[faceId]?.sheetSourceDpi ? { sheetSourceDpi: current[faceId].sheetSourceDpi } : {}),
         flipX: current[faceId]?.flipX || false,
         flipY: current[faceId]?.flipY || false,
         fit: current[faceId]?.fit || "cover",
@@ -686,7 +768,7 @@ function App() {
     if (!file) return;
     let decoded;
     try {
-      decoded = await decodeImageFile(file);
+      decoded = await decodeWithOriginal(file);
     } catch (error) {
       pushToast(error.message || "工艺图解析失败", "error");
       return;
@@ -695,6 +777,7 @@ function App() {
     let url;
     try {
       url = await createCraftMaskDataUrl(decoded.url);
+      rememberOriginal(decoded.original);
     } catch (error) {
       setDesktopMessage(`工艺蒙版转换失败：${error.message}`);
       return;
@@ -703,6 +786,7 @@ function App() {
       ...current,
       [faceId]: {
         name: `${file.name}-mask.png`,
+        ...decoded.source,
         url,
         kind: "mask",
         rotation: current[faceId]?.rotation || 0,
@@ -757,15 +841,17 @@ function App() {
       ...current,
       [faceId]: {
         name: "自定义工艺蒙版.png",
+        sourceFileId: current[faceId]?.sourceFileId,
+        sourceKind: current[faceId]?.sourceKind,
         url: dataUrl,
         kind: "mask",
-        rotation: 0,
-        flipX: false,
-        flipY: false,
-        fit: "cover",
-        scale: 1,
-        offsetX: 0,
-        offsetY: 0,
+        rotation: current[faceId]?.rotation || 0,
+        flipX: !!current[faceId]?.flipX,
+        flipY: !!current[faceId]?.flipY,
+        fit: current[faceId]?.fit || "cover",
+        scale: current[faceId]?.scale || 1,
+        offsetX: current[faceId]?.offsetX || 0,
+        offsetY: current[faceId]?.offsetY || 0,
       },
     }));
     markDirty();
@@ -918,6 +1004,12 @@ function App() {
         )}
       </header>
 
+      <input hidden ref={projectFileInputRef} type="file" accept=".zip,.json" aria-label="选择可编辑项目文件"
+        onChange={event => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) openProjectFileForEditing(file);
+        }} />
       <ProjectToolbar
         projectName={projectName}
         themeId={themeId}
@@ -926,10 +1018,13 @@ function App() {
           setThemeId(next.id);
           pushToast(`已切换主题：${next.name}`, "success", "theme-switch");
         }}
+        exportColor={exportColor}
         exportBusy={exportBusy}
         exportMenuOpen={exportMenuOpen}
         onProjectNameChange={(value) => { setProjectName(value); markDirty(); }}
         onCreateProject={createProject}
+        onOpenProjectFile={chooseProjectFile}
+        openingFile={projectController.openingFile}
         onSaveProject={() => handleSaveProject()}
         onSaveProjectAs={() => handleSaveProject(true)}
         onUndo={undoProject}
@@ -943,10 +1038,15 @@ function App() {
         onToggleExportMenu={() => setExportMenuOpen((open) => !open)}
         onCloseExportMenu={() => setExportMenuOpen(false)}
         onExportPng={() => runExportAction(exportSinglePng, "导出 PNG")}
+        onExportCmykTiff3d={() => runExportAction(exportSingleCmykTiff, "导出 3D 原生 CMYK TIFF")}
         onExportMultiViewPng={() => runExportAction(exportMultiViewPng, "导出多视角 PNG")}
         onExportDeliveryZip={() => runExportAction(exportDeliveryZip, "导出客户交付包")}
+        onExportPressZip={() => runExportAction(exportPressZip, "导出商业印刷交付包")}
+        onExportEditable={() => runExportAction(exportEditableZip, "导出可编辑源文件", {checkPreflight: false})}
+        onExportOutlined={() => runExportAction(() => exportPressZip({outline:true}), "导出转曲印刷版")}
         onExportGlb={() => runExportAction(exportGlb, "导出 GLB")}
         onExportDielinePdf={() => runExportAction(exportDielinePdf, "导出 1:1 印刷刀模 PDF")}
+        onExportDielineTiff={() => runExportAction(exportDielineTiff, "导出 2D 原生 CMYK TIFF")}
         onExportDielineSvg={() => runExportAction(exportDielineSvg, "导出带图刀模 SVG")}
         onExportDielinePng={() => runExportAction(exportDielinePng, "导出带图刀模 PNG")}
         onExportDielineDxf={() => runExportAction(exportDielineDxf, "导出 CAD 刀模 DXF")}
@@ -1023,6 +1123,7 @@ function App() {
         renderSettings={stageSettings}
         printSettings={printSettings}
         exportBackground={exportBackground}
+        exportColor={exportColor}
         activeStep={activeStep}
         activeLayerMode={activeLayerMode}
         selectedFaceId={selectedFaceId}
@@ -1062,7 +1163,7 @@ function App() {
             onExportProjectFolder={exportProjectFolder}
             onImportProjectFolder={importProjectFolder}
             onExportProjectFile={exportProjectFile}
-            onImportProjectFile={importProjectFile}
+            onImportProjectFile={chooseProjectFile}
             onOpenOutputFolder={openOutputFolder}
             onLoadProject={(project) => projectLibrary.available ? projectLibrary.openProject(project.id) : loadProject(project)}
             autosave={autosave}
@@ -1161,10 +1262,13 @@ function App() {
         {maskEditor && <CraftMaskEditor faceLabel={faces.find((face) => face.id === maskEditor.faceId)?.label || "当前面"} aspect={({ top: dimensions.length / dimensions.width, bottom: dimensions.length / dimensions.width, front: dimensions.length / dimensions.height, back: dimensions.length / dimensions.height, right: dimensions.width / dimensions.height, left: dimensions.width / dimensions.height })[maskEditor.faceId] || 1} initialDataUrl={maskEditor.initialDataUrl} onSave={saveCraftMaskEditor} onClose={() => setMaskEditor(null)} />}
         {activeStep === "export" && (
           <ExportInspector
+            monitor={exportMonitor}
             exportSize={exportSize}
             customExportSize={customExportSize}
             exportBackground={exportBackground}
             exportSizeLabel={exportSizeLabel}
+            exportColor={exportColor}
+            onExportColorChange={updateExportColor}
             selectedBoxTypeLabel={selectedBoxType.label}
             dimensions={dimensions}
             loadedCount={loadedCount}
@@ -1183,11 +1287,16 @@ function App() {
             onCustomExportSizeChange={updateCustomExportSize}
             onExportBackgroundChange={updateExportBackground}
             onExportPng={() => runExportAction(exportSinglePng, "导出 PNG")}
+            onExportCmykTiff3d={() => runExportAction(exportSingleCmykTiff, "导出 3D 原生 CMYK TIFF")}
             onExportMultiViewPng={() => runExportAction(exportMultiViewPng, "导出多视角 PNG")}
             onExportDeliveryZip={() => runExportAction(exportDeliveryZip, "导出客户交付包")}
+            onExportPressZip={(options) => runExportAction(() => exportPressZip(options), "导出商业印刷交付包")}
+            onExportEditable={() => runExportAction(exportEditableZip, "导出可编辑源文件", {checkPreflight: false})}
+            onExportOutlined={(options) => runExportAction(() => exportPressZip({...options, outline:true}), "导出转曲印刷版")}
             onExportAiPromptPack={() => runExportAction(exportAiPromptPack, "导出 AI 方案提示词")}
             onExportGlb={() => runExportAction(exportGlb, "导出 3D 模型 GLB")}
             onExportDielinePdf={() => runExportAction(exportDielinePdf, "导出 1:1 印刷刀模 PDF")}
+            onExportDielineTiff={() => runExportAction(exportDielineTiff, "导出 2D 原生 CMYK TIFF")}
             onExportDielineSvg={() => runExportAction(exportDielineSvg, "导出带图刀模 SVG")}
             onExportDielinePng={() => runExportAction(exportDielinePng, "导出带图刀模 PNG")}
             onExportDielineDxf={() => runExportAction(exportDielineDxf, "导出 CAD 刀模 DXF")}
@@ -1206,6 +1315,7 @@ function App() {
         />
       )}
       <ToastStackPanel toasts={toasts} onDismiss={dismissToast} />
+      <ExportProgress monitor={exportMonitor} />
     </main>
   );
 }

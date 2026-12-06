@@ -1,11 +1,27 @@
+import { useMemo, useState } from "react";
 import { GlassSelect } from "./GlassSelect.jsx";
 import { InspectorSection } from "./InspectorSection.jsx";
+import { SegmentedControl } from "./SegmentedControl.jsx";
+import {
+  buildColorProofSwatches,
+  CMYK_PROFILES,
+  describeExportColor,
+  GCR_STRENGTHS,
+  getCmykProfile,
+  hasCustomAdjust,
+  normalizeExportColorSettings,
+  RENDERING_INTENTS,
+  RGB_COLOR_SPACES,
+} from "../utils/color-profile.js";
 
 export function ExportInspector({
+  monitor,
   exportSize,
   customExportSize,
   exportBackground,
   exportSizeLabel,
+  exportColor,
+  onExportColorChange,
   selectedBoxTypeLabel,
   dimensions,
   loadedCount,
@@ -21,11 +37,16 @@ export function ExportInspector({
   onCustomExportSizeChange,
   onExportBackgroundChange,
   onExportPng,
+  onExportCmykTiff3d,
   onExportMultiViewPng,
   onExportDeliveryZip,
+  onExportPressZip,
+  onExportEditable,
+  onExportOutlined,
   onExportAiPromptPack,
   onExportGlb,
   onExportDielinePdf,
+  onExportDielineTiff,
   onExportDielineSvg,
   onExportDielinePng,
   onExportDielineDxf,
@@ -35,7 +56,31 @@ export function ExportInspector({
   onNavigateToIssue,
 }) {
   const busy = Boolean(exportBusy);
+  const [separateFinishing, setSeparateFinishing] = useState(false);
+  const colorCfg = useMemo(() => normalizeExportColorSettings(exportColor), [exportColor]);
+  const isCmyk = colorCfg.mode === "cmyk";
+  const activeProfile = getCmykProfile(colorCfg.cmykProfile);
+  const adjustActive = hasCustomAdjust(colorCfg.customAdjust);
+  const swatches = useMemo(() => (isCmyk ? buildColorProofSwatches(colorCfg) : []), [isCmyk, colorCfg]);
+
   const toggleDieline = (key) => onChangeDielineOptions({ ...dielineOptions, [key]: !dielineOptions[key] });
+  const patchColor = (updates) => onExportColorChange?.({ ...colorCfg, ...updates });
+  const patchAdjust = (key, value) => patchColor({
+    customAdjust: { ...colorCfg.customAdjust, [key]: value },
+  });
+  const resetAdjust = () => patchColor({
+    customAdjust: { exposure: 0, contrast: 0, saturation: 0, warmth: 0 },
+  });
+
+  const pdfBtnLabel = exportBusy === "导出 1:1 印刷刀模 PDF"
+    ? "生成中..."
+    : "导出 1:1 四色印刷净稿 PDF（无刀线）";
+
+  const png3dBtnLabel = exportBusy === "导出 PNG"
+    ? "导出中..."
+    : isCmyk && colorCfg.applyCmykTo3d
+      ? "导出 3D 软打样 PNG（CMYK 模拟·RGB）"
+      : "导出 3D 参考图 PNG（全 RGB）";
 
   return (
     <section className="inspector-card">
@@ -45,8 +90,193 @@ export function ExportInspector({
       </div>
 
       <div className="export-group">
+        <div className="export-group-head"><strong>导出诊断</strong></div>
+        <label><input type="checkbox" checked={monitor.enabled} onChange={event => monitor.toggle(event.target.checked)} />记录导出日志</label>
+        <p className="color-mode-note">在本机记录导出时间、阶段、进度及错误原因。</p>
+        <button type="button" onClick={monitor.showLog}>查看导出日志</button>
+        {monitor.logMessage && <small role="status">{monitor.logMessage}</small>}
+      </div>
+      <div className="export-group">
+        <div className="export-group-head"><strong>印厂交付</strong><span>ISO Coated v2 300%</span></div>
+        <p className="color-mode-note">含无刀线四色 PDF、带裁切角线和套准标的 PDF、四色 TIFF、独立矢量刀模、套位核对稿与 3D 参考图。原图有效分辨率至少 300 DPI。</p>
+        {craftCount > 0 && <label><input type="checkbox" checked={separateFinishing} onChange={event => setSeparateFinishing(event.target.checked)} />仅交四色与刀模，烫印或光油工艺版另交</label>}
+        <button className="primary-action full" type="button" disabled={busy} onClick={() => onExportPressZip({separateFinishing})}>导出商业印刷交付包 ZIP</button>
+        <button className="full" type="button" disabled={busy} onClick={() => onExportOutlined({separateFinishing})}>导出转曲印刷版 ZIP</button>
+        <p className="color-mode-note">将支持的原稿文字转成矢量轮廓。位图保持原有像素。</p>
+        <button className="full" type="button" disabled={busy} onClick={onExportEditable}>导出可编辑源文件 ZIP</button>
+        <p className="color-mode-note">包含可重新打开的工程、分层 SVG 和保留的原始素材。</p>
+      </div>
+      <div className="export-group export-color-group">
         <div className="export-group-head">
-          <strong>2D 印刷刀模（带贴图）</strong>
+          <strong>参考图色彩与分色设置</strong>
+          <span className={`color-mode-pill ${isCmyk ? "is-cmyk" : "is-rgb"}`}>
+            {isCmyk ? "CMYK 印刷" : "全 RGB"}
+          </span>
+        </div>
+
+        <SegmentedControl
+          className="dim-mode-bar color-mode-bar"
+          label="导出色彩模式"
+          value={colorCfg.mode}
+          options={[
+            ["rgb", "全 RGB 色彩"],
+            ["cmyk", "CMYK 标准印刷"],
+          ]}
+          onChange={(nextMode) => patchColor({ mode: nextMode })}
+        />
+
+        {!isCmyk ? (
+          <>
+            <label className="select-label compact-select">
+              RGB 色彩空间
+              <GlassSelect
+                ariaLabel="RGB 色彩空间"
+                value={colorCfg.rgbSpace}
+                options={RGB_COLOR_SPACES}
+                onChange={(rgbSpace) => patchColor({ rgbSpace })}
+              />
+            </label>
+            <p className="color-mode-note">
+              RGB 用于参考图。印厂交付使用 ISO Coated v2 300% 输出配置。
+            </p>
+          </>
+        ) : (
+          <>
+            <label className="select-label compact-select">
+              屏幕软打样油墨模型（生产稿固定使用 ISO Coated v2 300% ICC）
+              <GlassSelect
+                ariaLabel="CMYK 印刷标准"
+                value={colorCfg.cmykProfile}
+                options={CMYK_PROFILES.map((p) => ({
+                  value: p.value,
+                  label: p.label,
+                  description: p.description,
+                }))}
+                onChange={(profileId) => {
+                  const nextProf = getCmykProfile(profileId);
+                  patchColor({ cmykProfile: profileId, tacLimit: nextProf.defaultTac });
+                }}
+              />
+            </label>
+
+            <div className="button-grid two">
+              <label className="select-label compact-select">
+                渲染意图
+                <GlassSelect
+                  ariaLabel="渲染意图"
+                  value={colorCfg.renderingIntent}
+                  options={RENDERING_INTENTS}
+                  onChange={(renderingIntent) => patchColor({ renderingIntent })}
+                />
+              </label>
+              <label className="select-label compact-select">
+                参考图黑版模拟 (GCR)
+                <GlassSelect
+                  ariaLabel="黑版生成"
+                  value={colorCfg.gcrStrength}
+                  options={GCR_STRENGTHS.map((g) => ({ value: g.value, label: g.label }))}
+                  onChange={(gcrStrength) => patchColor({ gcrStrength })}
+                />
+              </label>
+            </div>
+
+            <label className="range-label compact">
+              <span>总墨量上限 (TAC) <output>{colorCfg.tacLimit}%</output></span>
+              <input
+                aria-label="总墨量上限"
+                type="range"
+                min="220"
+                max="300"
+                step="5"
+                value={colorCfg.tacLimit}
+                onChange={(event) => patchColor({ tacLimit: Number(event.target.value) })}
+              />
+            </label>
+
+            <div className="export-color-checks">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={colorCfg.pureBlackInk}
+                  onChange={(event) => patchColor({ pureBlackInk: event.target.checked })}
+                />
+                <span>纯黑文字/角线单黑保真（K100 防四色重影）</span>
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={colorCfg.applyCmykTo3d}
+                  onChange={(event) => patchColor({ applyCmykTo3d: event.target.checked })}
+                />
+                <span>3D 参考图同步模拟 CMYK 印刷色域（软打样）</span>
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={colorCfg.softProofPreview}
+                  onChange={(event) => patchColor({ softProofPreview: event.target.checked })}
+                />
+                <span>2D 刀模画布实时开启 CMYK 软打样预览</span>
+              </label>
+            </div>
+
+            <div className="color-proof-strip" aria-label="RGB 与 CMYK 软打样色块对比">
+              {swatches.map((s) => (
+                <div
+                  key={s.name}
+                  className="color-proof-chip"
+                  title={`${s.name} · 左侧 RGB 原色 / 右侧 ${activeProfile.shortLabel} 印刷模拟\n油墨分色：${s.cmykText}（总墨量 ${s.tacPct}%）`}
+                >
+                  <span className="color-proof-split">
+                    <i style={{ backgroundColor: s.rgbHex }} />
+                    <i style={{ backgroundColor: s.proofHex }} />
+                  </span>
+                  <small>{s.name}</small>
+                </div>
+              ))}
+            </div>
+
+            <p className="color-mode-note is-cmyk">
+              <strong>格式说明：</strong>PDF（<code>/DeviceCMYK</code>）与 TIFF（<code>.tif</code>）输出真四通道 CMYK 分色文件；PNG 格式本身不支持 CMYK，CMYK 模式下导出的 PNG 为<strong>印刷色域软打样预览（RGB）</strong>。
+            </p>
+          </>
+        )}
+
+        <InspectorSection
+          id="export-color-adjust"
+          title="自定义色彩微调"
+          summary={adjustActive ? "已启用微调" : "亮度 / 对比度 / 饱和度 / 色温"}
+          defaultOpen={false}
+        >
+          {[
+            ["exposure", "亮度微调", -25, 25],
+            ["contrast", "对比度", -25, 25],
+            ["saturation", "饱和度", -35, 35],
+            ["warmth", "色温冷暖", -25, 25],
+          ].map(([key, label, min, max]) => (
+            <label className="range-label compact" key={key}>
+              <span>{label} <output>{colorCfg.customAdjust[key] > 0 ? `+${colorCfg.customAdjust[key]}` : colorCfg.customAdjust[key]}</output></span>
+              <input
+                aria-label={label}
+                type="range"
+                min={min}
+                max={max}
+                step="1"
+                value={colorCfg.customAdjust[key]}
+                onChange={(event) => patchAdjust(key, Number(event.target.value))}
+              />
+            </label>
+          ))}
+          {adjustActive && (
+            <button type="button" className="full" onClick={resetAdjust}>复位色彩微调</button>
+          )}
+        </InspectorSection>
+      </div>
+
+      {/* 2D Dieline Exports */}
+      <div className="export-group">
+        <div className="export-group-head">
+          <strong>印刷净稿与刀模校样</strong>
           <button type="button" className="mini-link-btn" onClick={onOpen2dDielinePreview}>预览 2D</button>
         </div>
         <div className="export-dieline-options">
@@ -54,18 +284,33 @@ export function ExportInspector({
           <label><input type="checkbox" checked={dielineOptions.includeFlaps} onChange={() => toggleDieline("includeFlaps")} /><span>折耳/糊口</span></label>
           <label><input type="checkbox" checked={dielineOptions.includeGuides} onChange={() => toggleDieline("includeGuides")} /><span>出血线</span></label>
           <label><input type="checkbox" checked={dielineOptions.includeDimensions} onChange={() => toggleDieline("includeDimensions")} /><span>尺寸标注</span></label>
-          <label><input type="checkbox" checked={dielineOptions.includeCraftOverlay} onChange={() => toggleDieline("includeCraftOverlay")} /><span>工艺专色</span></label>
+          <label><input type="checkbox" checked={dielineOptions.includeCraftOverlay} onChange={() => toggleDieline("includeCraftOverlay")} /><span>校样工艺示意</span></label>
         </div>
         <button className="primary-action full" type="button" disabled={busy} onClick={onExportDielinePdf}>
-          {exportBusy === "导出 1:1 印刷刀模 PDF" ? "生成中..." : "导出 1:1 印刷刀模 PDF（带图）"}
+          {pdfBtnLabel}
         </button>
+        {isCmyk && (
+          <button className="full cmyk-tiff-action" type="button" disabled={busy} onClick={onExportDielineTiff}>
+            {exportBusy === "导出 2D 原生 CMYK TIFF" ? "分色编码中..." : "导出 2D 原生 CMYK 印刷图 TIFF（.tif）"}
+          </button>
+        )}
         <div className="button-grid two">
-          <button type="button" disabled={busy} onClick={onExportDielineSvg}>带图刀模 SVG</button>
-          <button type="button" disabled={busy} onClick={onExportDielinePng}>带图刀模 PNG</button>
+          <button type="button" disabled={busy} onClick={onExportDielineSvg}>
+            {isCmyk ? "刀模 SVG（软打样）" : "带图刀模 SVG"}
+          </button>
+          <button type="button" disabled={busy} onClick={onExportDielinePng}>
+            {isCmyk ? "软打样 PNG（RGB）" : "带图刀模 PNG"}
+          </button>
         </div>
+        {!isCmyk && (
+          <button className="full" type="button" disabled={busy} onClick={onExportDielineTiff}>
+            导出 2D 原生 CMYK 印刷图 TIFF（.tif）
+          </button>
+        )}
         <button className="full" type="button" disabled={busy} onClick={onExportDielineDxf}>导出 CAD 刀模 DXF（纯刀线）</button>
       </div>
 
+      {/* 3D Exports */}
       <div className="export-group">
         <div className="export-group-head">
           <strong>3D 参考图与模型</strong>
@@ -104,18 +349,24 @@ export function ExportInspector({
           </div>
         )}
         <button className="primary-action full" type="button" disabled={busy} onClick={onExportPng}>
-          {exportBusy === "导出 PNG" ? "导出中..." : "导出 3D 参考图 PNG"}
+          {png3dBtnLabel}
         </button>
+        {isCmyk && (
+          <button className="full cmyk-tiff-action" type="button" disabled={busy} onClick={onExportCmykTiff3d}>
+            {exportBusy === "导出 3D 原生 CMYK TIFF" ? "分色编码中..." : "导出 3D 原生 CMYK TIFF（.tif）"}
+          </button>
+        )}
         <div className="button-grid two">
           <button type="button" disabled={busy} onClick={onExportMultiViewPng}>多视角 3D 图</button>
           <button type="button" disabled={busy} onClick={onExportGlb}>导出 3D GLB</button>
         </div>
       </div>
 
+      {/* Delivery Bundle */}
       <div className="export-group">
         <div className="export-group-head">
           <strong>整包交付与检查</strong>
-          <span>3D + 2D 全套</span>
+          <span>客户审稿与项目交接</span>
         </div>
         <button className="full" type="button" disabled={busy} onClick={onExportDeliveryZip}>导出完整交付包 ZIP（含 3D + 2D）</button>
         <button className="full" type="button" disabled={busy} onClick={onExportAiPromptPack}>导出 AI 方案提示词</button>
@@ -134,9 +385,9 @@ export function ExportInspector({
           <strong>当前交付内容</strong>
           <span>盒型：{selectedBoxTypeLabel}</span>
           <span>尺寸：{dimensions.length} x {dimensions.width} x {dimensions.height} mm</span>
-          <span>印刷面：{loadedCount}/6</span>
-          <span>工艺 mask：{craftCount}/6</span>
-          <span>3D PNG：{exportSizeLabel} / {exportBackground === "transparent" ? "透明背景" : "摄影棚背景"}</span>
+          <span>色彩配置：{describeExportColor(colorCfg)}</span>
+          <span>印刷面：{loadedCount}/6 · 工艺 mask：{craftCount}/6</span>
+          <span>3D 图像：{exportSizeLabel} / {exportBackground === "transparent" ? "透明背景" : "摄影棚背景"}</span>
         </div>
       </InspectorSection>
 
@@ -148,7 +399,7 @@ export function ExportInspector({
           <span>{exportReceipt.sizeLabel} · {exportReceipt.durationLabel}</span>
         </div>
       )}
-      <div className="status-note">蓝实线为割线（CUT），红虚线为折线（FOLD），绿线为出血线（BLEED）；PDF/SVG 按 1:1 毫米尺寸输出并自动延展出血，大货印刷前请由印厂复核公差。</div>
+      <div className="status-note">蓝实线为割线（CUT），红虚线为折线（FOLD），绿线为出血线（BLEED）；CMYK 模式下 PDF 与 TIFF 输出原生四色分色数据，大货上机前请由印厂复核打样色卡与公差。</div>
       {desktopMessage && <p className="desktop-message">{desktopMessage}</p>}
     </section>
   );

@@ -1,5 +1,8 @@
 import * as THREE from "three";
 
+export const STUDIO_FLOOR_Y = -0.002;
+export const CONTACT_SHADOW_Y = -0.0015;
+
 export const STRUCTURE_OPEN_META = {
   "mailer-0427": { label: "翻盖飞机盒", closeLabel: "合拢", openLabel: "展开" },
   "rsc-0201": { label: "普通平口箱", closeLabel: "合拢", openLabel: "展开" },
@@ -257,6 +260,7 @@ export function buildArticulatedPackageModel({
   outer.add(body);
 
   let applyOpenAmount = () => {};
+  let contactShadow = null;
 
   // Helper to mount the standard hollow base (bottom + 4 side walls) with zero corner overlap.
   function addStandardHollowWalls({ topGap = th, sideTopGap = topGap } = {}) {
@@ -609,11 +613,11 @@ export function buildArticulatedPackageModel({
     // Open-top hollow base tray resting firmly on y = 0
     addStandardHollowWalls({ topGap: 0 });
 
-    const gap = th * 0.55;
-    const lidL = L + (th + gap) * 2;
-    const lidW = W + (th + gap) * 2;
-    const lidH = THREE.MathUtils.clamp(H * 0.38, Math.min(0.28, H * 0.45), H * 0.72);
-    const skirtRatio = clamp01(lidH / Math.max(0.01, H));
+    const modelUnitsPerMm = 4.2 / longest;
+    const clearance = (2 * boardThickness + 1) * modelUnitsPerMm;
+    const lidL = L + clearance;
+    const lidW = W + clearance;
+    const lidH = THREE.MathUtils.clamp(Math.round(dimensions.height * 0.42), 18, Math.max(24, dimensions.height - 6)) * modelUnitsPerMm;
 
     const lidGroup = new THREE.Group();
     lidGroup.name = "lid-box-cover";
@@ -635,19 +639,17 @@ export function buildArticulatedPackageModel({
     lidTop.position.set(0, 0, 0);
     lidGroup.add(lidTop);
 
-    // 4 telescoping skirt walls (slicing upper band of side textures so closed box looks seamless!)
+    // On the die these are four independent lid panels; base-wall artwork belongs to the base.
     const skirtY = -th / 2 - lidH / 2;
-    const skirtUv = { u0: 0, u1: 1, v0: 1 - skirtRatio, v1: 1 };
+    const skirtMaterial = (face, width) => makeImageMaterial(textures?.[face]?.lidSkirt, face, settings, width / lidH);
 
     const lidFront = createCardboardPanel({
       width: lidL,
       height: lidH,
       thickness: th,
-      outerMaterial: faceOuterMat("front"),
+      outerMaterial: skirtMaterial("front", lidL),
       innerMaterial: innerMat,
       edgeMaterial: edgeMat,
-      craftMaterial: faceCraftMat("front"),
-      uvSubRect: skirtUv,
       name: "lid-skirt-front",
     });
     lidFront.position.set(0, skirtY, lidW / 2 - th / 2);
@@ -657,11 +659,9 @@ export function buildArticulatedPackageModel({
       width: lidL,
       height: lidH,
       thickness: th,
-      outerMaterial: faceOuterMat("back"),
+      outerMaterial: skirtMaterial("back", lidL),
       innerMaterial: innerMat,
       edgeMaterial: edgeMat,
-      craftMaterial: faceCraftMat("back"),
-      uvSubRect: skirtUv,
       name: "lid-skirt-back",
     });
     lidBack.rotation.y = Math.PI;
@@ -672,11 +672,9 @@ export function buildArticulatedPackageModel({
       width: Math.max(0.02, lidW - th * 2),
       height: lidH,
       thickness: th,
-      outerMaterial: faceOuterMat("right"),
+      outerMaterial: skirtMaterial("right", lidW - th * 2),
       innerMaterial: innerMat,
       edgeMaterial: edgeMat,
-      craftMaterial: faceCraftMat("right"),
-      uvSubRect: skirtUv,
       name: "lid-skirt-right",
     });
     lidRight.rotation.y = Math.PI / 2;
@@ -687,11 +685,9 @@ export function buildArticulatedPackageModel({
       width: Math.max(0.02, lidW - th * 2),
       height: lidH,
       thickness: th,
-      outerMaterial: faceOuterMat("left"),
+      outerMaterial: skirtMaterial("left", lidW - th * 2),
       innerMaterial: innerMat,
       edgeMaterial: edgeMat,
-      craftMaterial: faceCraftMat("left"),
-      uvSubRect: skirtUv,
       name: "lid-skirt-left",
     });
     lidLeft.rotation.y = -Math.PI / 2;
@@ -902,6 +898,7 @@ export function buildArticulatedPackageModel({
       const halfOpening = halfW * cosine;
       frontGroup.position.z = halfOpening + th;
       backGroup.position.z = -frontGroup.position.z;
+      if (contactShadow) contactShadow.scale.y = 2 * frontGroup.position.z / W;
       updateFloor(halfOpening, L / 2 - halfW * sine);
       for (const { side, end, panel, layers } of gussets) {
         panel.position.set(side * (L / 2 - halfW * sine / 2), wallCenterY, end * halfOpening / 2);
@@ -989,7 +986,8 @@ export function buildArticulatedPackageModel({
 
   // Contact shadow hugging the ground footprint (excluded from GLB export)
   if (createContactShadow) {
-    outer.add(createContactShadow(L, W, settings?.shadow ?? 0.62));
+    contactShadow = createContactShadow(L, W, settings?.shadow ?? 0.62);
+    outer.add(contactShadow);
   }
 
   const wrappedApply = (rawT) => {

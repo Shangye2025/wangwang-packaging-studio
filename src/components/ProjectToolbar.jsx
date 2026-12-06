@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { getThemeById, THEMES } from "../domain/themes.js";
+import { describeExportColor, normalizeExportColorSettings } from "../utils/color-profile.js";
 
 export function ProjectToolbar({
   projectName,
   themeId = "obsidian",
   onChangeTheme,
+  exportColor,
   exportBusy,
   exportMenuOpen,
   onProjectNameChange,
   onCreateProject,
+  onOpenProjectFile,
+  openingFile,
   onSaveProject,
   onSaveProjectAs,
   onUndo,
@@ -22,16 +26,23 @@ export function ProjectToolbar({
   onToggleExportMenu,
   onCloseExportMenu,
   onExportPng,
+  onExportCmykTiff3d,
   onExportMultiViewPng,
   onExportDeliveryZip,
+  onExportPressZip,
+  onExportEditable,
+  onExportOutlined,
   onExportGlb,
   onExportDielinePdf,
+  onExportDielineTiff,
   onExportDielineSvg,
   onExportDielinePng,
   onExportDielineDxf,
   onExportAiPromptPack,
 }) {
   const busy = Boolean(exportBusy);
+  const colorCfg = normalizeExportColorSettings(exportColor);
+  const isCmyk = colorCfg.mode === "cmyk";
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const moreMenuRef = useRef(null);
@@ -127,7 +138,9 @@ export function ProjectToolbar({
         <button type="button" onClick={onOpenProjectLibrary}>项目中心</button>
         <button type="button" onClick={onOpenVersionHistory}>历史记录</button>
         <button type="button" onClick={onCreateProject}>新建</button>
-        <button type="button" onClick={onSaveProject}>保存</button>
+        <button type="button" disabled={busy || openingFile} onClick={onOpenProjectFile}
+          aria-keyshortcuts="Control+O Meta+O" title="打开可编辑源文件 ZIP 或项目 JSON（Ctrl+O）">{openingFile ? "打开中…" : "打开"}</button>
+        <button type="button" onClick={onSaveProject} title="保存当前项目（Ctrl+S）">保存</button>
         <button className="history-action" type="button" aria-label="撤销" title="撤销 Ctrl+Z" disabled={!canUndo} onClick={onUndo}>↶</button>
         <button className="history-action" type="button" aria-label="重做" title="重做 Ctrl+Shift+Z" disabled={!canRedo} onClick={onRedo}>↷</button>
 
@@ -201,13 +214,29 @@ export function ProjectToolbar({
           </button>
           {exportMenuOpen && (
             <div className="export-menu-list">
-              <button type="button" disabled={busy} onClick={onExportPng}>导出 PNG</button>
+              <div className="export-menu-color-tag">
+                色彩：{describeExportColor(colorCfg)}
+              </div>
+              <button type="button" disabled={busy} onClick={onExportPressZip}>商业印刷交付包 ZIP（四色稿、裁切标记、刀模）</button>
+              <button type="button" disabled={busy} onClick={onExportEditable}>可编辑源文件 ZIP</button>
+              <button type="button" disabled={busy} onClick={onExportOutlined}>转曲印刷版 ZIP</button>
+              <button type="button" disabled={busy} onClick={onExportPng}>
+                {isCmyk && colorCfg.applyCmykTo3d ? "导出 3D 软打样 PNG（RGB）" : "导出 3D PNG（全 RGB）"}
+              </button>
+              {isCmyk && <button type="button" disabled={busy} onClick={onExportCmykTiff3d}>导出 3D 原生 CMYK TIFF</button>}
               <button type="button" disabled={busy} onClick={onExportMultiViewPng}>多视角 PNG</button>
               <button type="button" disabled={busy} onClick={onExportGlb}>导出 GLB</button>
               <hr className="menu-divider" />
-              <button type="button" disabled={busy} onClick={onExportDielinePdf}>2D 印刷刀模 PDF（带图）</button>
-              <button type="button" disabled={busy} onClick={onExportDielineSvg}>2D 印刷刀模 SVG（带图）</button>
-              <button type="button" disabled={busy} onClick={onExportDielinePng}>2D 印刷刀模 PNG（带图）</button>
+              <button type="button" disabled={busy} onClick={onExportDielinePdf}>
+                2D 印刷净稿 PDF（CMYK，无刀线）
+              </button>
+              <button type="button" disabled={busy} onClick={onExportDielineTiff}>2D 原生 CMYK 印刷净稿 TIFF（.tif）</button>
+              <button type="button" disabled={busy} onClick={onExportDielineSvg}>
+                {isCmyk ? "2D 刀模 SVG（CMYK 软打样）" : "2D 印刷刀模 SVG（全 RGB）"}
+              </button>
+              <button type="button" disabled={busy} onClick={onExportDielinePng}>
+                {isCmyk ? "2D 刀模 PNG（CMYK 软打样·RGB）" : "2D 印刷刀模 PNG（全 RGB）"}
+              </button>
               <button type="button" disabled={busy} onClick={onExportDielineDxf}>CAD 刀模 DXF（纯刀线）</button>
               <hr className="menu-divider" />
               <button type="button" disabled={busy} onClick={onExportDeliveryZip}>客户交付包 ZIP（全套）</button>

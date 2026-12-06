@@ -1,6 +1,12 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("packagingStudioDesktop", {
+  prepareExportDownload: name => ipcRenderer.invoke("export:prepare-download", name),
+  awaitExportDownload: id => ipcRenderer.invoke("export:await-download", id),
+  enableExportLog: value => ipcRenderer.invoke("export:diagnostics-enable", value),
+  appendExportLog: entry => ipcRenderer.invoke("export:diagnostics-append", entry),
+  showExportLog: () => ipcRenderer.invoke("export:diagnostics-show"),
+  outlinePdf: (bytes) => ipcRenderer.invoke("print:outline-pdf", bytes),
   saveProjectFile: (project) => ipcRenderer.invoke("project:save-file", project),
   openProjectFile: () => ipcRenderer.invoke("project:open-file"),
   saveProjectFolder: (project) => ipcRenderer.invoke("project:save-folder", project),

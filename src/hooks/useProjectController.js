@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createProjectDocument, createRecoveryRecord, parseProjectDocument } from "../domain/project-document.js";
+import { DEFAULT_EXPORT_COLOR, normalizeExportColorSettings } from "../utils/color-profile.js";
 import {
   faces,
   materializeLayerAssets,
@@ -46,6 +47,7 @@ export function useProjectController({
   exportSize, setExportSize,
   customExportSize, setCustomExportSize,
   exportBackground, setExportBackground,
+  exportColor, setExportColor,
   selectedFaceId, setSelectedFaceId,
   setActiveLayerMode,
   setActiveStep,
@@ -59,6 +61,10 @@ export function useProjectController({
   setLastOutputFolder,
 }) {
   const [projectsHydrated, setProjectsHydrated] = useState(false);
+  const [openingFile, setOpeningFile] = useState(false);
+  const openingFileRef = useRef(false);
+  const confirmOpen = useRef(confirmDiscardUnsaved);
+  confirmOpen.current = confirmDiscardUnsaved;
   const sessionRef = useRef(0);
   const recoveryQueue = useRef(Promise.resolve());
   const recoveryTimer = useRef(null);
@@ -66,7 +72,7 @@ export function useProjectController({
   pendingRecovery.current = recoveryRecord;
   const revision = useMemo(() => Symbol(), [
     projectName, boxType, projectStructure, dimensions, textures, craftLayers, renderSettings,
-    printSettings, exportSize, customExportSize, exportBackground, aiPrompt, assistantResult,
+    printSettings, exportSize, customExportSize, exportBackground, exportColor, aiPrompt, assistantResult,
   ]);
   const latestRevision = useRef(revision);
   latestRevision.current = revision;
@@ -146,6 +152,7 @@ export function useProjectController({
       exportSize,
       customExportSize,
       exportBackground,
+      exportColor: normalizeExportColorSettings(exportColor),
       printSettings,
       aiMetadata: {
         prompt: aiPrompt,
@@ -209,23 +216,37 @@ export function useProjectController({
     }
   }
 
-  async function importProjectFile() {
-    if (!desktopApi || !confirmDiscardUnsaved("导入项目")) return;
-    const result = await desktopApi.openProjectFile().catch((error) => ({ error: error.message }));
-    if (result?.canceled) return;
-    if (result?.error) {
-      setDesktopMessage(`导入失败：${result.error}`);
-      return;
-    }
-    let parsed;
+  async function importProjectFile(file) {
+    if (openingFileRef.current) return false;
+    openingFileRef.current = true;
+    setOpeningFile(true);
+    setDesktopMessage("");
+    const session = sessionRef.current;
     try {
-      parsed = parseProjectDocument(result?.project);
-    } catch {
-      setDesktopMessage("导入失败：不是有效的汪汪队包装生成项目");
-      return;
+      let raw;
+      if (file) {
+        const {readEditableProjectFile} = await import("../utils/open-project-file.js");
+        raw = await readEditableProjectFile(file);
+      } else {
+        const result = await desktopApi.openProjectFile();
+        if (result?.canceled) return false;
+        if (result?.error) throw new Error(result.error);
+        raw = result?.project;
+      }
+      const {project} = parseProjectDocument(raw);
+      if (session !== sessionRef.current || !confirmOpen.current("打开其他项目")) return false;
+      if (!loadProject({ ...project, id: null }, true)) return false;
+      const location = desktopApi?.projectLibrary ? "项目中心" : "项目 → 最近项目";
+      setDesktopMessage(`已打开「${project.name || "未命名包装"}」。修改后点「保存」，下次可从「${location}」继续编辑。`);
+      return true;
+    } catch (error) {
+      const message = "打开项目失败：" + (error?.message || "无法读取项目文件");
+      setDesktopMessage(message);
+      return false;
+    } finally {
+      openingFileRef.current = false;
+      setOpeningFile(false);
     }
-    if (!openImportedProject(parsed.project)) return;
-    setDesktopMessage(result?.filePath ? `已导入：${result.filePath}` : "项目 JSON 已导入");
   }
 
   async function exportProjectFolder() {
@@ -306,6 +327,7 @@ export function useProjectController({
     setExportSize("current");
     setCustomExportSize({ width: 2400, height: 1800 });
     setExportBackground("studio");
+    setExportColor(DEFAULT_EXPORT_COLOR);
     setSelectedFaceId("front");
     setIsDirty(false);
   }
@@ -339,6 +361,7 @@ export function useProjectController({
     setExportSize("large");
     setCustomExportSize({ width: 2400, height: 1800 });
     setExportBackground("studio");
+    setExportColor(DEFAULT_EXPORT_COLOR);
     setActiveLayerMode("print");
     setActiveStep("print");
     setSelectedFaceId("front");
@@ -361,6 +384,7 @@ export function useProjectController({
     setExportSize(project.exportSize || "current");
     setCustomExportSize(project.customExportSize || { width: 2400, height: 1800 });
     setExportBackground(project.exportBackground || "studio");
+    setExportColor(normalizeExportColorSettings(project.exportColor));
     setAiPrompt(project.aiMetadata?.prompt || "");
     setAssistantResult(project.aiMetadata?.assistantResult || "");
     setIsDirty(false);
@@ -410,6 +434,7 @@ export function useProjectController({
     saveProject,
     exportProjectFile,
     importProjectFile,
+    openingFile,
     exportProjectFolder,
     importProjectFolder,
     createProject,

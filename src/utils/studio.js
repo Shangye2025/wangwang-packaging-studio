@@ -53,6 +53,11 @@ export function normalizeTexture(texture) {
   return {
     name: texture.name,
     url: texture.url,
+    sourceFileId: texture.sourceFileId || undefined,
+    sourceKind: texture.sourceKind || undefined,
+    sourcePage: texture.sourcePage || undefined,
+    originalPdfWidthMm: texture.originalPdfWidthMm || undefined,
+    originalPdfHeightMm: texture.originalPdfHeightMm || undefined,
     rotation: texture.rotation || 0,
     flipX: Boolean(texture.flipX),
     flipY: Boolean(texture.flipY),
@@ -62,6 +67,11 @@ export function normalizeTexture(texture) {
     offsetY: texture.offsetY || 0,
     pixelWidth: texture.pixelWidth || undefined,
     pixelHeight: texture.pixelHeight || undefined,
+    sourcePixelWidth: texture.sourcePixelWidth || undefined,
+    sourcePixelHeight: texture.sourcePixelHeight || undefined,
+    sourceDpi: texture.sourceDpi ?? undefined,
+    sheetSourceDpi: texture.sheetSourceDpi ?? undefined,
+    lidSkirt: texture.lidSkirt?.url ? texture.lidSkirt : undefined,
   };
 }
 
@@ -192,11 +202,15 @@ export async function blobToBytes(blob) {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
+const crcTable = Uint32Array.from({length: 256}, (_, value) => {
+  let crc = value;
+  for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+  return crc;
+});
 function crc32(bytes) {
   let crc = 0xffffffff;
   for (let i = 0; i < bytes.length; i += 1) {
-    crc ^= bytes[i];
-    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    crc = (crc >>> 8) ^ crcTable[(crc ^ bytes[i]) & 255];
   }
   return (crc ^ 0xffffffff) >>> 0;
 }
@@ -214,6 +228,7 @@ function writeUint32(target, offset, value) {
 }
 
 export function makeZip(files) {
+  if (files.length > 65535) throw new Error("文件数量超出 ZIP 上限，请拆分项目。");
   const localParts = [];
   const centralParts = [];
   let offset = 0;
@@ -221,17 +236,18 @@ export function makeZip(files) {
     const nameBytes = textToBytes(file.name.replace(/\\/g, "/"));
     const data = file.bytes instanceof Uint8Array ? file.bytes : textToBytes(String(file.bytes || ""));
     const checksum = crc32(data);
-    const local = new Uint8Array(30 + nameBytes.length + data.length);
+    const local = new Uint8Array(30 + nameBytes.length);
+    if (offset + local.length + data.length >= 0xffffffff) throw new Error("交付包超过 4 GB，请拆分项目。");
     writeUint32(local, 0, 0x04034b50); writeUint16(local, 4, 20); writeUint16(local, 6, 0x0800);
     writeUint16(local, 8, 0); writeUint32(local, 14, checksum); writeUint32(local, 18, data.length);
     writeUint32(local, 22, data.length); writeUint16(local, 26, nameBytes.length);
-    local.set(nameBytes, 30); local.set(data, 30 + nameBytes.length); localParts.push(local);
+    local.set(nameBytes, 30); localParts.push(local, data);
     const central = new Uint8Array(46 + nameBytes.length);
     writeUint32(central, 0, 0x02014b50); writeUint16(central, 4, 20); writeUint16(central, 6, 20);
     writeUint16(central, 8, 0x0800); writeUint16(central, 10, 0); writeUint32(central, 16, checksum);
     writeUint32(central, 20, data.length); writeUint32(central, 24, data.length);
     writeUint16(central, 28, nameBytes.length); writeUint32(central, 42, offset);
-    central.set(nameBytes, 46); centralParts.push(central); offset += local.length;
+    central.set(nameBytes, 46); centralParts.push(central); offset += local.length + data.length;
   });
   const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
   const end = new Uint8Array(22);

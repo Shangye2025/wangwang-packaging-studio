@@ -1,3 +1,6 @@
+import ClipperLib from "clipper-lib";
+import { DxfWriter, Units, point3d } from "@tarikjabiri/dxf";
+
 /**
  * Production-grade 2D dieline layout engine for 8 Chinese packaging industry templates:
  *  1. mailer-0427       翻盖飞机盒 (FEFCO 0427 cross layout: double side walls, lock slots, rounded tuck lid, dust wings)
@@ -11,7 +14,7 @@
  *
  * Pure ES module (zero DOM dependency): supports manufacturing/inner/outer dimension
  * conversion with board thickness, exact shared-edge CUT/FOLD deduplication, bleed
- * boundary computation, millimeter dimension callouts, vector SVG, and CAD R12 DXF.
+ * boundary computation, millimeter dimension callouts, vector SVG, and millimetre AC1021 DXF.
  */
 
 const EPS = 1e-3;
@@ -304,11 +307,11 @@ function computeCutAndFoldEdges(panels, extraFoldLines = [], extraCutLines = [])
       if (Math.abs(dy) < EPS) {
         const key = roundMm(a[1]);
         if (!hGroups.has(key)) hGroups.set(key, []);
-        hGroups.get(key).push([Math.min(a[0], b[0]), Math.max(a[0], b[0])]);
+        hGroups.get(key).push([Math.min(a[0], b[0]), Math.max(a[0], b[0]), panel]);
       } else if (Math.abs(dx) < EPS) {
         const key = roundMm(a[0]);
         if (!vGroups.has(key)) vGroups.set(key, []);
-        vGroups.get(key).push([Math.min(a[1], b[1]), Math.max(a[1], b[1])]);
+        vGroups.get(key).push([Math.min(a[1], b[1]), Math.max(a[1], b[1]), panel]);
       } else {
         cutLines.push({ x1: roundMm(a[0]), y1: roundMm(a[1]), x2: roundMm(b[0]), y2: roundMm(b[1]) });
       }
@@ -331,11 +334,15 @@ function computeCutAndFoldEdges(panels, extraFoldLines = [], extraCutLines = [])
         const e = unique[i + 1];
         if (e - s < EPS) continue;
         const mid = (s + e) / 2;
-        let count = 0;
-        for (const [is, ie] of intervals) {
-          if (mid >= is - EPS && mid <= ie + EPS && ie - is > EPS) count += 1;
-        }
-        if (count > 0) atomic.push({ s, e, kind: count >= 2 ? "fold" : "cut" });
+        const owners = intervals.filter(([lo, hi]) => mid >= lo - EPS && mid <= hi + EPS);
+        if (!owners.length) continue;
+        // The locking tongue is an extension of the inner wall. A crease here would
+        // let it buckle instead of engaging the matching slot.
+        if (owners.length === 2 && owners.some(([, , p]) => p.id.includes("-tongue-"))) continue;
+        // Tray corner glue ears hinge on the end wall. Their touching edge along a side wall
+        // is a slit. The mailer's corner ears likewise have to lift independently of its sides.
+        const slit = isHorizontal && owners.some(([, , p]) => /^(lid-c\d|base-c\d|(front|back)-tab-)/.test(p.id));
+        atomic.push({ s, e, kind: owners.length === 1 || slit ? "cut" : "fold" });
       }
 
       const merged = [];
@@ -371,34 +378,22 @@ function computeCutAndFoldEdges(panels, extraFoldLines = [], extraCutLines = [])
   return { cutLines, foldLines };
 }
 
-function annotateArtworkBleedEdges(panels) {
-  const artworkPanels = panels.filter((p) => Boolean(p.faceId));
-  for (const p of artworkPanels) {
-    const sharesSide = (side) => artworkPanels.some((other) => {
-      if (other.id === p.id) return false;
-      if (side === "top") {
-        return Math.abs(other.y + other.height - p.y) < 0.6 && Math.min(p.x + p.width, other.x + other.width) - Math.max(p.x, other.x) > 1;
-      }
-      if (side === "bottom") {
-        return Math.abs(other.y - (p.y + p.height)) < 0.6 && Math.min(p.x + p.width, other.x + other.width) - Math.max(p.x, other.x) > 1;
-      }
-      if (side === "left") {
-        return Math.abs(other.x + other.width - p.x) < 0.6 && Math.min(p.y + p.height, other.y + other.height) - Math.max(p.y, other.y) > 1;
-      }
-      if (side === "right") {
-        return Math.abs(other.x - (p.x + p.width)) < 0.6 && Math.min(p.y + p.height, other.y + other.height) - Math.max(p.y, other.y) > 1;
-      }
-      return false;
-    });
-    p.bleedEdges = {
-      top: !sharesSide("top"),
-      right: !sharesSide("right"),
-      bottom: !sharesSide("bottom"),
-      left: !sharesSide("left"),
-    };
-  }
+// The same millimetre-space outline drives screen guides, SVG and the optional CAD bleed layer.
+function buildBleedContours(panels, bleed) {
+  if (!bleed) return [];
+  const units = 1000;
+  const paths = panels.map(({ polygon }) => {
+    const path = polygon.map(([x, y]) => ({ X: Math.round(x * units), Y: Math.round(y * units) }));
+    if (!ClipperLib.Clipper.Orientation(path)) path.reverse();
+    return path;
+  });
+  const union = ClipperLib.Clipper.SimplifyPolygons(paths, ClipperLib.PolyFillType.pftNonZero);
+  const offset = new ClipperLib.ClipperOffset(2, 0.015 * units);
+  offset.AddPaths(union, ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
+  const contours = [];
+  offset.Execute(contours, bleed * units);
+  return contours.map(path => path.map(({ X, Y }) => [roundMm(X / units), roundMm(Y / units)]));
 }
-
 export function buildDielineLayout({
   boxType = "foldingCarton",
   templateId,
@@ -486,24 +481,33 @@ export function buildDielineLayout({
       { id: "bottom", faceId: "bottom", role: "bottom", label: "底面", x: cx, y: yBottom, width: L, height: W, artworkRotate: 180, polygon: rectPoly(cx, yBottom, L, W) },
       // Sheet-left outer wall = box RIGHT face (artwork rotated -90°), roll bridge, inner folding wall
       { id: "right", faceId: "right", role: "wall", label: "右侧面", x: cx - H, y: yBottom, width: H, height: W, artworkRotate: -90, polygon: rectPoly(cx - H, yBottom, H, W) },
-      { id: "left-roll", faceId: null, role: "glue", label: "", x: cx - H - doubleRollW, y: yBottom, width: doubleRollW, height: W, polygon: rectPoly(cx - H - doubleRollW, yBottom, doubleRollW, W) },
+      { id: "left-roll", faceId: null, role: "roll", label: "", x: cx - H - doubleRollW, y: yBottom, width: doubleRollW, height: W, polygon: rectPoly(cx - H - doubleRollW, yBottom, doubleRollW, W) },
       { id: "left-inner", faceId: null, role: "lock", label: "内折墙", x: cx - H - doubleRollW - innerSideW, y: yBottom + 3, width: innerSideW, height: Math.max(12, W - 6), polygon: rectPoly(cx - H - doubleRollW - innerSideW, yBottom + 3, innerSideW, Math.max(12, W - 6)) },
       // Sheet-right outer wall = box LEFT face (artwork rotated +90°), roll bridge, inner folding wall
       { id: "left", faceId: "left", role: "wall", label: "左侧面", x: cx + L, y: yBottom, width: H, height: W, artworkRotate: 90, polygon: rectPoly(cx + L, yBottom, H, W) },
-      { id: "right-roll", faceId: null, role: "glue", label: "", x: cx + L + H, y: yBottom, width: doubleRollW, height: W, polygon: rectPoly(cx + L + H, yBottom, doubleRollW, W) },
+      { id: "right-roll", faceId: null, role: "roll", label: "", x: cx + L + H, y: yBottom, width: doubleRollW, height: W, polygon: rectPoly(cx + L + H, yBottom, doubleRollW, W) },
       { id: "right-inner", faceId: null, role: "lock", label: "内折墙", x: cx + L + H + doubleRollW, y: yBottom + 3, width: innerSideW, height: Math.max(12, W - 6), polygon: rectPoly(cx + L + H + doubleRollW, yBottom + 3, innerSideW, Math.max(12, W - 6)) },
     );
 
-    // 2 pairs of lock-tab slots along bottom/side hinges (exact detail from reference!)
-    const slotW = roundMm(Math.max(2.6, t * 1.8));
-    const slotH = clamp(Math.round(W * 0.16), 14, 34);
-    const slotOffset = clamp(Math.round(W * 0.2), 14, W * 0.28);
-    cutouts.push(
-      { type: "rect", x: cx, y: yBottom + slotOffset, width: slotW, height: slotH },
-      { type: "rect", x: cx, y: yBottom + W - slotOffset - slotH, width: slotW, height: slotH },
-      { type: "rect", x: cx + L - slotW, y: yBottom + slotOffset, width: slotW, height: slotH },
-      { type: "rect", x: cx + L - slotW, y: yBottom + W - slotOffset - slotH, width: slotW, height: slotH },
-    );
+    // Match the inner wall's two tongues to two slots per side. Keep the die off the
+    // wall crease, and leave clearance at both ends of each tongue.
+    const slotW = roundMm(Math.min(Math.max(2, t * 1.5), L * 0.14));
+    const slotH = roundMm(Math.min(Math.max(6, W * 0.16), 34, W * 0.24));
+    const slotInset = roundMm(Math.min(t * 1.2, L * 0.06));
+    const tongueDepth = roundMm(Math.max(3.5, t * 2.5));
+    for (const side of ["left", "right"]) {
+      const inner = panels.find((p) => p.id === side + "-inner");
+      for (const [index, fraction] of [0.28, 0.72].entries()) {
+        const sy = yBottom + W * fraction - slotH / 2;
+        const sx = side === "left" ? cx + slotInset : cx + L - slotInset - slotW;
+        cutouts.push({ type: "rect", x: sx, y: sy, width: slotW, height: slotH });
+        const x = side === "left" ? inner.x - tongueDepth : inner.x + inner.width;
+        const y = sy + 0.5;
+        const h = slotH - 1;
+        panels.push({ id: side + "-tongue-" + index, faceId: null, role: "lock", label: "锁舌",
+          x, y, width: tongueDepth, height: h, polygon: rectPoly(x, y, tongueDepth, h) });
+      }
+    }
 
     // Front wall + front corner dust tabs + roll-in front rim. The front wall folds up from the
     // bottom with its top edge at the sheet's lower side, so its artwork is printed upside-down.
@@ -590,7 +594,7 @@ export function buildDielineLayout({
       );
     } else if (template.id === "rsc-0201") {
       // Standard RSC shipping carton: 4 meeting flaps on top + 4 on bottom with slot gaps
-      const flapH = roundMm(Math.max(16, W / 2));
+      const flapH = roundMm(W / 2);
       const slotGap = roundMm(Math.max(2, t * 1.4));
       // RSC: the top/bottom faces are formed by TWO major flaps meeting in the middle. The front
       // major flap carries the front half of the face artwork; the back major flap carries the back
@@ -632,6 +636,8 @@ export function buildDielineLayout({
         { cx: roundMm(backX + L / 2 - holeOffset), cy: roundMm(holeY), r: 3 },
         { cx: roundMm(backX + L / 2 + holeOffset), cy: roundMm(holeY), r: 3 },
       );
+      // Punch both plies of the folded-over collar. Hole centres coincide after the turn.
+      holes.push(...holes.map((hole) => ({ ...hole, cy: 2 * bodyY - hole.cy })));
     } else if (template.id === "tuck-reverse") {
       // Reverse Tuck End: Top lid + tuck on FRONT; Bottom lid + tuck on BACK!
       panels.push(
@@ -660,10 +666,12 @@ export function buildDielineLayout({
         { id: "lock-l", faceId: null, role: "lock", label: "锁底侧片", x: leftX, y: bodyY + H, width: W, height: Math.round(lockH * 0.85), polygon: autoLockMinorPoly(leftX, bodyY + H, W, Math.round(lockH * 0.85)) },
       );
       // 45-degree auto-lock fold creases on side bottom lock flaps
-      extraFoldLines.push(
-        { x1: rightX, y1: bodyY + H, x2: rightX + Math.min(W, lockH * 0.85), y2: bodyY + H + Math.min(W, lockH * 0.85) },
-        { x1: leftX, y1: bodyY + H, x2: leftX + Math.min(W, lockH * 0.85), y2: bodyY + H + Math.min(W, lockH * 0.85) },
-      );
+      for (const id of ["lock-r", "lock-l"]) {
+        const p = panels.find((panel) => panel.id === id);
+        const inset = p.polygon[3][0] - p.x;
+        const end = Math.min(p.height, p.width / (1 + inset / p.height));
+        extraFoldLines.push({ x1: p.x, y1: p.y, x2: p.x + end, y2: p.y + end });
+      }
     } else {
       // Straight Tuck End (`tuck-straight`) & Cosmetics Hang-Tab (`hang-tab`)
       panels.push(
@@ -692,7 +700,7 @@ export function buildDielineLayout({
           height: hangH,
           polygon: roundedTuckPoly(backX, bodyY - hangH, L, hangH, -1),
         });
-        const slotW = clamp(Math.round(L * 0.36), 24, 34);
+        const slotW = Math.min(clamp(Math.round(L * 0.36), 24, 34), L - 2 * Math.max(2, t));
         const slotH = 7;
         const slotCx = backX + L / 2;
         const slotCy = bodyY - hangH * 0.55;
@@ -726,8 +734,6 @@ export function buildDielineLayout({
       label: `H ${Math.round(H)}`,
     });
   }
-
-  annotateArtworkBleedEdges(panels);
 
   // Compute bounding box & normalize with generous clean engineering margin
   let minX = Infinity;
@@ -812,6 +818,25 @@ export function buildDielineLayout({
   );
 
   const { cutLines, foldLines } = computeCutAndFoldEdges(panels, extraFoldLines, extraCutLines);
+  const glueAreas = [];
+  if (template.id === "paper-bag" && includeFlaps) {
+    // The front bottom flap closes over the back flap. Knock out the receiving
+    // area on the printed side of the back flap across the actual overlap.
+    const back = panels.find(p => p.id === "bag-b");
+    const overlap = 2 * back.height - W;
+    if (overlap > 0) glueAreas.push(rectPoly(back.x, back.y + back.height - overlap, back.width, overlap));
+  }
+  if (template.id === "auto-lock-bottom" && includeFlaps) {
+    // The factory pre-glues the triangular wing on each 45-degree bottom crease.
+    for (const p of panels.filter((panel) => panel.id === "lock-r" || panel.id === "lock-l")) {
+      const inset = p.polygon[3][0] - p.x;
+      const end = Math.min(p.height, p.width / (1 + inset / p.height));
+      const polygon = [[p.x, p.y], [p.x + end, p.y + end]];
+      if (end < p.height) polygon.push(p.polygon[2]);
+      polygon.push(p.polygon[3]);
+      glueAreas.push(polygon);
+    }
+  }
 
   return {
     boxType: template.boxType,
@@ -835,6 +860,8 @@ export function buildDielineLayout({
     foldLines,
     holes,
     cutouts,
+    glueAreas,
+    bleedContours: buildBleedContours(panels, bleed),
     dimensionLines,
   };
 }
@@ -871,10 +898,29 @@ export function getFaceSlots(layout) {
   return slots;
 }
 
+export function getLidSkirtSlots(layout) {
+  if (layout.templateId !== "lid-base" || !layout.includeFlaps) return [];
+  return [["front", 0], ["back", 180], ["left", 90], ["right", -90]].map(([face, rotate]) => {
+    const panel = layout.panels.find(p => p.id === "lid-" + face);
+    const quarter = Math.abs(rotate) === 90;
+    return { face, panel, rotate, region: {v0: 0, v1: 1},
+      size: {width: quarter ? panel.height : panel.width, height: quarter ? panel.width : panel.height} };
+  });
+}
+
 /** Stable signature of everything that affects sheet coordinates (used to validate aligned sheets). */
 export function layoutSignature(layout) {
   const d = layout.dimensions;
-  return [layout.templateId, d.length, d.width, d.height, layout.boardThickness, layout.includeFlaps ? 1 : 0, layout.bleedMm].join("|");
+  const signature = [layout.templateId, d.length, d.width, d.height, layout.boardThickness, layout.includeFlaps ? 1 : 0, layout.bleedMm].join("|");
+  return layout.includeFlaps && (layout.templateId === "mailer-0427" || (layout.templateId === "rsc-0201" && d.width < 32))
+    ? signature + "|die2" : signature;
+}
+
+/** Shared registration for the 1:1 press raster, PDF and CAD file, in top-left sheet coordinates. */
+export function getPressFrame(layout) {
+  const bleed = layout.bleedMm;
+  return { x: layout.contentX - bleed, y: layout.contentY - bleed,
+    width: roundMm(layout.contentWidth + 2 * bleed), height: roundMm(layout.contentHeight + 2 * bleed) };
 }
 
 export function euroSlotPolygon(cut) {
@@ -896,113 +942,27 @@ export function euroSlotPolygon(cut) {
 }
 
 export function generateDielineDxf(layout, { includeBleed = false } = {}) {
-  const lines = [];
-  const push = (code, val) => lines.push(String(code), String(val));
-
-  push(0, "SECTION");
-  push(2, "HEADER");
-  push(9, "$ACADVER");
-  push(1, "AC1009");
-  push(9, "$INSUNITS");
-  push(70, 4);
-  push(0, "ENDSEC");
-
-  push(0, "SECTION");
-  push(2, "TABLES");
-  push(0, "TABLE");
-  push(2, "LTYPE");
-  push(70, 2);
-  push(0, "LTYPE");
-  push(2, "CONTINUOUS");
-  push(70, 0);
-  push(3, "Solid line");
-  push(72, 65);
-  push(73, 0);
-  push(40, 0.0);
-  push(0, "LTYPE");
-  push(2, "DASHED");
-  push(70, 0);
-  push(3, "Dashed __ __ __");
-  push(72, 65);
-  push(73, 2);
-  push(40, 6.0);
-  push(49, 4.0);
-  push(49, -2.0);
-  push(0, "ENDTAB");
-
-  push(0, "TABLE");
-  push(2, "LAYER");
-  push(70, includeBleed ? 3 : 2);
-  const addLayer = (name, color, ltype) => {
-    push(0, "LAYER");
-    push(2, name);
-    push(70, 0);
-    push(62, color);
-    push(6, ltype);
-  };
-  addLayer("CUT", 1, "CONTINUOUS");
-  addLayer("FOLD", 3, "DASHED");
-  if (includeBleed) addLayer("BLEED", 6, "DASHED");
-  push(0, "ENDTAB");
-  push(0, "ENDSEC");
-
-  push(0, "SECTION");
-  push(2, "ENTITIES");
-
-  const flipY = (y) => roundMm(layout.sheetHeight - y);
-  const emitLine = (layer, x1, y1, x2, y2) => {
-    push(0, "LINE");
-    push(8, layer);
-    push(10, roundMm(x1));
-    push(20, flipY(y1));
-    push(30, 0);
-    push(11, roundMm(x2));
-    push(21, flipY(y2));
-    push(31, 0);
-  };
-  const emitPoly = (layer, pts) => {
-    for (let i = 0; i < pts.length; i += 1) {
-      const a = pts[i];
-      const b = pts[(i + 1) % pts.length];
-      emitLine(layer, a[0], a[1], b[0], b[1]);
+  const frame = getPressFrame(layout);
+  const cad = new DxfWriter();
+  cad.setUnits(Units.Millimeters);
+  cad.addLayer("CUT", 1, "Continuous");
+  cad.addLayer("FOLD", 3, "Continuous");
+  if (includeBleed) cad.addLayer("BLEED", 6, "Continuous");
+  const point = (x, y) => point3d(roundMm(x - frame.x), roundMm(frame.y + frame.height - y), 0);
+  const path = (layerName, points) => {
+    for (let i = 0; i < points.length; i++) {
+      cad.addLine(point(...points[i]), point(...points[(i+1) % points.length]), { layerName });
     }
   };
-
-  for (const seg of layout.cutLines) emitLine("CUT", seg.x1, seg.y1, seg.x2, seg.y2);
-  for (const seg of layout.foldLines) emitLine("FOLD", seg.x1, seg.y1, seg.x2, seg.y2);
-  for (const hole of layout.holes || []) {
-    push(0, "CIRCLE");
-    push(8, "CUT");
-    push(10, roundMm(hole.cx));
-    push(20, flipY(hole.cy));
-    push(30, 0);
-    push(40, roundMm(hole.r));
+  for (const [layerName, segments] of [["CUT", layout.cutLines], ["FOLD", layout.foldLines]]) {
+    for (const s of segments) cad.addLine(point(s.x1,s.y1), point(s.x2,s.y2), {layerName});
   }
-  for (const cut of layout.cutouts || []) {
-    if (cut.type === "rect") {
-      emitPoly("CUT", rectPoly(cut.x, cut.y, cut.width, cut.height));
-    } else if (cut.type === "euro-slot") {
-      emitPoly("CUT", euroSlotPolygon(cut));
-    }
+  for (const h of layout.holes) cad.addCircle(point(h.cx,h.cy), h.r, {layerName:"CUT"});
+  for (const cut of layout.cutouts) {
+    path("CUT", cut.type === "rect" ? rectPoly(cut.x,cut.y,cut.width,cut.height) : euroSlotPolygon(cut));
   }
-  if (includeBleed && layout.bleedMm > 0) {
-    const b = layout.bleedMm;
-    for (const p of layout.panels) {
-      if (!p.faceId || !p.bleedEdges) continue;
-      const x1 = p.x - (p.bleedEdges.left ? b : 0);
-      const y1 = p.y - (p.bleedEdges.top ? b : 0);
-      const x2 = p.x + p.width + (p.bleedEdges.right ? b : 0);
-      const y2 = p.y + p.height + (p.bleedEdges.bottom ? b : 0);
-      if (p.bleedEdges.top) emitLine("BLEED", x1, y1, x2, y1);
-      if (p.bleedEdges.right) emitLine("BLEED", x2, y1, x2, y2);
-      if (p.bleedEdges.bottom) emitLine("BLEED", x2, y2, x1, y2);
-      if (p.bleedEdges.left) emitLine("BLEED", x1, y2, x1, y1);
-    }
-  }
-
-  push(0, "ENDSEC");
-  push(0, "EOF");
-  return `${lines.join("\r\n")}\r\n`;
+  if (includeBleed) for (const p of layout.bleedContours) path("BLEED",p);
+  return cad.stringify();
 }
 
 function escapeXml(text = "") {
@@ -1061,19 +1021,9 @@ export function buildDielineSvgString(layout, {
     ? `<image href="${artworkDataUrl}" x="0" y="0" width="${sheetWidth}" height="${sheetHeight}" preserveAspectRatio="none"/>`
     : "";
 
-  const bleedMarkup = includeBleed && bleedMm > 0
-    ? layout.panels
-      .filter((p) => p.faceId && p.bleedEdges)
-      .map((p) => {
-        const bx = roundMm(p.x - (p.bleedEdges.left ? bleedMm : 0));
-        const by = roundMm(p.y - (p.bleedEdges.top ? bleedMm : 0));
-        const bw = roundMm(p.width + (p.bleedEdges.left ? bleedMm : 0) + (p.bleedEdges.right ? bleedMm : 0));
-        const bh = roundMm(p.height + (p.bleedEdges.top ? bleedMm : 0) + (p.bleedEdges.bottom ? bleedMm : 0));
-        return `<rect data-zone="bleed" x="${bx}" y="${by}" width="${bw}" height="${bh}" fill="none" stroke="#16a34a" stroke-width="0.32" stroke-dasharray="2.5 1.8"/>`;
-      })
-      .join("\n    ")
-    : "";
-
+  const bleedMarkup = includeBleed ? layout.bleedContours.map(contour =>
+    `<polygon data-zone="bleed" points="${contour.map(p => p.join(",")).join(" ")}" fill="none" stroke="#16a34a" stroke-width="0.32" stroke-dasharray="2.5 1.8"/>`
+  ).join("\n    ") : "";
   const safeMarkup = includeSafe && safeMm > 0
     ? layout.panels
       .filter((p) => p.faceId && p.width > safeMm * 2 && p.height > safeMm * 2)

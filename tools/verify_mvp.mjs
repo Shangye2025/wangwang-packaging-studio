@@ -3,7 +3,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { chromium } from "playwright-core";
 
-const root = process.cwd();
+const root = path.resolve(process.env.VERIFY_OUTPUT_DIR || process.cwd());
 const reportsDir = path.join(root, "reports");
 const screenshotsDir = path.join(root, "screenshots");
 const downloadsDir = path.join(root, "test-downloads");
@@ -140,7 +140,7 @@ async function clickExportMenuDownload(page, buttonName, fallbackName) {
 
 async function clickInspectorPrimaryDownload(page, fallbackName) {
   const downloadPromise = page.waitForEvent("download", { timeout: 60000 });
-  await page.getByRole("button", { name: "导出 3D 参考图 PNG", exact: true }).click();
+  await page.getByRole("button", { name: /导出 3D (参考图|软打样) PNG/ }).click();
   const download = await downloadPromise;
   const suggested = download.suggestedFilename() || fallbackName;
   const target = path.join(downloadsDir, suggested);
@@ -364,7 +364,7 @@ try {
   const craftPreviewReady = await Promise.all(craftPreviewModes.map((name) => page.getByRole("tab", { name, exact: true }).count()));
   record("craft inspector provides print base mask and composite previews", craftPreviewReady.every((count) => count > 0), craftPreviewModes.join("、"));
 
-  const pngPath = await clickExportMenuDownload(page, "导出 PNG", "packaging-render.png");
+  const pngPath = await clickExportMenuDownload(page, "导出 3D PNG", "packaging-render.png");
   const pngSize = fs.statSync(pngPath).size;
   record("PNG export creates file", pngSize > 50_000, `${path.basename(pngPath)} ${pngSize} bytes`);
 
@@ -395,9 +395,9 @@ try {
     "views/view-hero.png",
     "model/packaging-model.glb",
     "model/glb-preview.html",
-    "dieline/print-dieline-1to1.pdf",
+    "proof/overlay.pdf",
     "dieline/print-dieline.svg",
-    "dieline/print-dieline.png",
+    "proof/overlay.png",
     "dieline/cad-dieline.dxf",
   ];
   const missingDeliveryEntries = requiredDeliveryEntries.filter((name) => !deliveryEntries.includes(name));

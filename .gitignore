@@ -55,3 +55,4 @@ Desktop.ini
 *.temp
 *.bak
 ~$*
+/build/press-tools/

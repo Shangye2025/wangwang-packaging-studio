@@ -23,7 +23,7 @@ export function PrintProductionInspector({ settings, result, onSettingsChange, o
       <div className="dpi-list">
         {Object.entries(result.faces).map(([faceId, face]) => <span className={`dpi-${face.state}`} key={faceId}>{faceLabels[faceId]}：{face.dpi ? `${face.dpi} DPI` : face.state === "missing" ? "未上传" : "像素未知"}</span>)}
       </div>
-      <p className="hint-note warning-note">当前为 RGB 屏幕预览，不执行 CMYK 或 ICC 转换。上传图中的字体已栅格化，软件无法检查字体授权；透明与叠印效果也需在印前软件中复核。正式印刷前请向印厂索取色彩配置并核对刀版。</p>
+      <p className="hint-note warning-note">印厂交付按 ISO Coated v2 300% 分色，使用至少 3 mm 出血。导出时按实际放置尺寸检查各面原图是否达到 300 DPI。</p>
     </InspectorSection>
   );
 }

@@ -19,3 +19,9 @@ Copyright (c) 2026 WangWang Packaging Studio contributors
 
 完整许可条款见程序旁的 LICENSE.txt。再分发时，请保留原版权声明和许可全文。
 原项目许可证　https://github.com/Elana-va/wangwang-packaging-studio/blob/5aedcd1cac1c00fde3603d6fc8c4e88e3050c111/LICENSE
+
+印前版另含 Little CMS、印刷 ICC 配置及其他开源依赖。相应许可随软件提供。
+转曲使用 Artifex Software, Inc. 及其贡献者开发的 Ghostscript 10.08.0。
+转曲引擎的 GNU AGPL v3 许可位于 resources/press-tools/ghostscript/doc/COPYING，
+对应原版源码 ghostscript-10.08.0.tar.gz 位于 resources/press-tools/ghostscript。
+https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/tag/gs10080

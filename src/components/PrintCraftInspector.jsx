@@ -66,13 +66,13 @@ export function PrintCraftInspector({
           <div className="print-quick-import-grid">
             <label className="upload-drop">
               <strong>批量上传六面印刷图</strong>
-              <span>支持 PNG / JPG / TIF(CMYK) / PSD，按文件名自动匹配</span>
-              <input type="file" accept="image/*,.tif,.tiff,.psd" multiple onChange={(event) => { onMultiUpload(event.target.files); event.target.value = ""; }} />
+              <span>支持 PNG / JPG / TIFF / PSD / PDF 首页，按文件名自动匹配</span>
+              <input type="file" accept="image/*,.pdf,application/pdf,.tif,.tiff,.psd" multiple onChange={(event) => { onMultiUpload(event.target.files); event.target.value = ""; }} />
             </label>
             <label className="upload-drop quick-fill-drop">
               <strong>单图一键铺满六面</strong>
               <span>传 1 张主图（含 TIF/PSD）直接出 3D + 2D 印刷刀模</span>
-              <input type="file" accept="image/*,.tif,.tiff,.psd" onChange={(event) => { const f = event.target.files?.[0]; if (f) onQuickFillAllFaces?.(f); event.target.value = ""; }} />
+              <input type="file" accept="image/*,.pdf,application/pdf,.tif,.tiff,.psd" onChange={(event) => { const f = event.target.files?.[0]; if (f) onQuickFillAllFaces?.(f); event.target.value = ""; }} />
             </label>
           </div>
         )}
@@ -96,7 +96,7 @@ export function PrintCraftInspector({
             {selectedLayer?.url ? <img src={selectedLayer.url} alt={selectedLayer.name} /> : <span>{selectedFace.label}</span>}
           </div>
           <div><strong>{selectedFace.label}</strong><small>{selectedLayer?.name || (isCraft ? "上传透明 PNG 作为工艺 mask" : selectedFace.hint)}</small></div>
-          <label className="file-button">{selectedLayer ? "替换" : "上传"}<input type="file" accept="image/*,.tif,.tiff,.psd" disabled={isCraft && !hasPrintBase} onChange={(event) => { const f = event.target.files?.[0]; if (f) { if (isCraft) onAssignCraft(selectedFaceId, f); else onAssignPrint(selectedFaceId, f); } event.target.value = ""; }} /></label>
+          <label className="file-button">{selectedLayer ? "替换" : "上传"}<input type="file" accept="image/*,.pdf,application/pdf,.tif,.tiff,.psd" disabled={isCraft && !hasPrintBase} onChange={(event) => { const f = event.target.files?.[0]; if (f) { if (isCraft) onAssignCraft(selectedFaceId, f); else onAssignPrint(selectedFaceId, f); } event.target.value = ""; }} /></label>
         </div>
       </InspectorSection>
 

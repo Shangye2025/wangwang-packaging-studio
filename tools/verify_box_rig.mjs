@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { OBB } from "three/addons/math/OBB.js";
-import { buildArticulatedPackageModel, STRUCTURE_OPEN_META } from "../src/utils/box-rig.js";
+import { buildArticulatedPackageModel, STRUCTURE_OPEN_META, CONTACT_SHADOW_Y, STUDIO_FLOOR_Y } from "../src/utils/box-rig.js";
 
 const fixtures = [
   [484, 354, 99, 1.5], [220, 65, 320, 0.4], [75, 75, 75, 3],
@@ -55,6 +55,9 @@ function intersectPolygons(a, b) {
 
 function verifyPose(model, template, snapshotName) {
   const body = model.getObjectByName("package-body");
+  const bounds = new THREE.Box3().setFromObject(body, true);
+  assert.ok(STUDIO_FLOOR_Y < CONTACT_SHADOW_Y && CONTACT_SHADOW_Y < bounds.min.y && bounds.min.y <= EPS,
+    `${snapshotName}: contact shadow must be below the lowest surface and the package must rest on the floor (${bounds.min.y})`);
   const parts = [];
   body.traverse((mesh) => {
     if (!mesh.isMesh || mesh.name.endsWith("-craft")) return;

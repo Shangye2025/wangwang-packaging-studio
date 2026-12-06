@@ -1,10 +1,5 @@
+import { evaluatePrintPreflight } from "./print-preflight.js";
 const FACE_IDS = ["top", "front", "right", "left", "back", "bottom"];
-
-function faceMillimeters(faceId, dimensions) {
-  if (["front", "back"].includes(faceId)) return [dimensions.length, dimensions.height];
-  if (["left", "right"].includes(faceId)) return [dimensions.width, dimensions.height];
-  return [dimensions.length, dimensions.width];
-}
 
 export function runExportPreflight(project = {}) {
   const errors = [];
@@ -25,14 +20,9 @@ export function runExportPreflight(project = {}) {
   else checks.push({ id: "craft-compatible", message: "工艺层格式兼容" });
 
   if (validDimensions) {
-    const lowResolutionFaces = FACE_IDS.filter((faceId) => {
-      const layer = project.textures?.[faceId];
-      if (!layer?.pixelWidth || !layer?.pixelHeight) return false;
-      const [widthMm, heightMm] = faceMillimeters(faceId, dimensions);
-      const dpi = Math.min(layer.pixelWidth / (widthMm / 25.4), layer.pixelHeight / (heightMm / 25.4));
-      return dpi < 150;
-    });
-    if (lowResolutionFaces.length) warnings.push({ id: "low-resolution", message: `${lowResolutionFaces.length} 个包装面的有效分辨率低于 150 DPI`, step: "print" });
+    const { faces } = evaluatePrintPreflight(project);
+    const lowResolutionFaces = Object.values(faces).filter(face => face.dpi !== null && face.dpi < 300);
+    if (lowResolutionFaces.length) warnings.push({ id: "low-resolution", message: `${lowResolutionFaces.length} 个包装面的原图低于 300 DPI，请在印厂交付前更换；仍可导出客户参考图`, step: "print" });
   }
 
   if (project.isDirty) warnings.push({ id: "unsaved-project", message: "当前项目有未保存修改，建议保存后再交付", step: "project" });

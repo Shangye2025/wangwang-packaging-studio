@@ -42,6 +42,7 @@ export function DielinePreview2D({
   craftLayers,
   renderSettings,
   printSettings,
+  exportColor,
   dielineOptions,
   onChangeDielineOptions,
   selectedFaceId,
@@ -86,6 +87,8 @@ export function DielinePreview2D({
     [boxType, dielineTemplate, dimensions, dimMode, boardThickness, printSettings?.bleedMm, printSettings?.safeMm, dielineOptions.includeFlaps],
   );
 
+  const softProofActive = Boolean(exportColor?.mode === "cmyk" && exportColor?.softProofPreview);
+
   useEffect(() => {
     let cancelled = false;
     setRendering(true);
@@ -109,6 +112,8 @@ export function DielinePreview2D({
       selectedFaceId,
       backgroundColor: "#f7f9fc",
       drawDraftingGrid: true,
+      exportColor: softProofActive ? exportColor : null,
+      applyColorPipeline: softProofActive,
     })
       .then((canvas) => {
         if (cancelled) return;
@@ -135,6 +140,8 @@ export function DielinePreview2D({
     dielineOptions.includeGuides,
     dielineOptions.includeDimensions,
     selectedFaceId,
+    softProofActive,
+    exportColor,
   ]);
 
   const resetView = () => setView(initialView);
@@ -243,7 +250,7 @@ export function DielinePreview2D({
               <span>+ 单图一键铺满</span>
               <input
                 type="file"
-                accept="image/*,.tif,.tiff,.psd"
+                accept="image/*,.pdf,application/pdf,.tif,.tiff,.psd"
                 onChange={(event) => {
                   const file = event.target.files?.[0];
                   if (file) onQuickFillAllFaces?.(file);
@@ -347,6 +354,7 @@ export function DielinePreview2D({
         <span>外 <b>{outer.length}×{outer.width}×{outer.height}</b></span>
         <span>纸厚 <b>{layout.boardThickness}mm</b></span>
         <span>展开 <b>{Math.round(layout.contentWidth)}×{Math.round(layout.contentHeight)}mm</b></span>
+        {softProofActive && <span className="spec-proof-badge">CMYK 软打样预览</span>}
       </div>
     </div>
   );

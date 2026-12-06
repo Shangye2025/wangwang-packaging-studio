@@ -2,8 +2,6 @@ import UTIF from "utif2";
 import { readPsd } from "ag-psd";
 import { fileToDataUrl } from "./studio.js";
 
-const MAX_TEXTURE_EDGE = 4096;
-
 function isTiffBytes(bytes) {
   if (bytes.length < 4) return false;
   // Little-endian "II*\0" (49 49 2A 00) or Big-endian "MM\0*" (4D 4D 00 2A)
@@ -19,23 +17,13 @@ function isPsdBytes(bytes) {
   return bytes[0] === 0x38 && bytes[1] === 0x42 && bytes[2] === 0x50 && bytes[3] === 0x53;
 }
 
-function canvasToBoundedPngDataUrl(sourceCanvas, originalWidth, originalHeight) {
-  const maxDim = Math.max(originalWidth, originalHeight, 1);
-  if (maxDim <= MAX_TEXTURE_EDGE) {
-    return sourceCanvas.toDataURL("image/png");
-  }
-  const scale = MAX_TEXTURE_EDGE / maxDim;
-  const out = document.createElement("canvas");
-  out.width = Math.max(1, Math.round(originalWidth * scale));
-  out.height = Math.max(1, Math.round(originalHeight * scale));
-  const ctx = out.getContext("2d");
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(sourceCanvas, 0, 0, out.width, out.height);
-  return out.toDataURL("image/png");
+function losslessDataUrl(canvas) {
+  const url = canvas.toDataURL("image/png");
+  if (!url.startsWith("data:image/png;")) throw new Error("原稿超过本机可解码的画布尺寸，请分面导入原分辨率图稿。");
+  return url;
 }
 
-function decodeTiffBuffer(arrayBuffer) {
+async function decodeTiffBuffer(arrayBuffer) {
   const ifds = UTIF.decode(arrayBuffer);
   if (!ifds || ifds.length === 0) {
     throw new Error("TIFF 文件中未找到有效图像数据");
@@ -55,9 +43,20 @@ function decodeTiffBuffer(arrayBuffer) {
   }
 
   UTIF.decodeImage(arrayBuffer, target);
-  const rgba = UTIF.toRGBA8(target);
   const width = target.width;
   const height = target.height;
+  const cmyk = target.t262?.[0] === 5 && (target.t332?.[0] ?? 1) === 1;
+  const fourChannel8 = cmyk && target.t277?.[0] === 4 && target.t258?.every(n => n === 8)
+    && (target.t284?.[0] ?? 1) === 1 && target.data?.length === width * height * 4;
+  let rgba, convertedFrom = "TIFF";
+  if (fourChannel8) {
+    const { cmykTiffToSrgb } = await import("./press-color.js");
+    rgba = await cmykTiffToSrgb(target.data, target.t34675);
+    convertedFrom = target.t34675?.length ? "CMYK TIFF（嵌入 ICC）" : "CMYK TIFF（缺少 ICC，按 FOGRA39 解释）";
+  } else {
+    if (cmyk) throw new Error("此 CMYK TIFF 的通道布局暂不支持印刷色彩转换，请导出 8 位交错四通道并嵌入 ICC。");
+    rgba = UTIF.toRGBA8(target);
+  }
   if (!width || !height || !rgba || rgba.length < width * height * 4) {
     throw new Error("TIFF 图像像素解码失败");
   }
@@ -70,10 +69,10 @@ function decodeTiffBuffer(arrayBuffer) {
   ctx.putImageData(imgData, 0, 0);
 
   return {
-    url: canvasToBoundedPngDataUrl(canvas, width, height),
+    url: losslessDataUrl(canvas),
     pixelWidth: width,
     pixelHeight: height,
-    convertedFrom: "TIFF",
+    convertedFrom,
   };
 }
 
@@ -85,7 +84,7 @@ function decodePsdBuffer(arrayBuffer) {
   const width = psd.width || psd.canvas.width;
   const height = psd.height || psd.canvas.height;
   return {
-    url: canvasToBoundedPngDataUrl(psd.canvas, width, height),
+    url: losslessDataUrl(psd.canvas),
     pixelWidth: width,
     pixelHeight: height,
     convertedFrom: "PSD",

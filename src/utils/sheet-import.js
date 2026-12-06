@@ -1,10 +1,10 @@
-﻿import { FACE_IDS, getFaceSizeMm, getFaceSlots, layoutSignature } from "../domain/dieline-engine.js";
+import { FACE_IDS, getFaceSizeMm, getFaceSlots, getLidSkirtSlots, layoutSignature } from "../domain/dieline-engine.js";
 import { decodeImageFile } from "./image-decoder.js";
 
-const MAX_SOURCE_EDGE = 8000;
-const MAX_SOURCE_AREA = 40_000_000;
-const MAX_FACE_EDGE = 4096;
-const MAX_SHEET_EDGE = 4600;
+const MAX_SOURCE_EDGE = 16384;
+const MAX_SOURCE_AREA = 150_000_000;
+const MAX_FACE_AREA = 40_000_000;
+const ALIGNED_CANVAS_AREA = 16_000_000;
 const PREVIEW_EDGE = 2400;
 
 function isPdfFile(file, head) {
@@ -37,6 +37,23 @@ function sourceSize(source) {
   };
 }
 
+function assertSheetCapacity(w, h) {
+  if (!Number.isFinite(w * h) || w > MAX_SOURCE_EDGE || h > MAX_SOURCE_EDGE || w * h > MAX_SOURCE_AREA) {
+    throw new Error("整版稿超过单张处理容量（最长边 16384 像素、总量 1.5 亿像素）。请分面导入原图或分张输出。");
+  }
+}
+
+// For large sheets store the source image and physical placement together. Drawing a second
+// full-size aligned bitmap would double peak memory and re-encode an already compressed JPEG.
+function preserveSheetPlacement(sheet, layout, placement, pxPerMm) {
+  const { width, height } = sourceSize(sheet.source);
+  const original = sheet.source.currentSrc || sheet.source.src || sheet.source.toDataURL("image/png");
+  // XML escaping also covers SVG images supplied as URL-encoded data instead of base64.
+  const href = original.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${Math.ceil(layout.sheetWidth * pxPerMm)}" height="${Math.ceil(layout.sheetHeight * pxPerMm)}" viewBox="0 0 ${layout.sheetWidth} ${layout.sheetHeight}" preserveAspectRatio="none"><rect width="100%" height="100%" fill="white"/><image x="${placement.x}" y="${placement.y}" width="${placement.w}" height="${placement.w*height/width}" preserveAspectRatio="none" xlink:href="${href}"/></svg>`;
+  return "data:image/svg+xml;base64," + btoa(svg);
+}
+
 function makePreviewUrl(source) {
   const { width, height } = sourceSize(source);
   const scale = Math.min(1, PREVIEW_EDGE / Math.max(width, height, 1));
@@ -47,6 +64,49 @@ function makePreviewUrl(source) {
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
   return canvas.toDataURL("image/jpeg", 0.9);
+}
+
+// A PDF page rendered at 305 dpi can still contain a 72 dpi photograph. Measure each
+// painted image in PDF user space before reporting usable source resolution.
+async function embeddedImageDpi(page, ops) {
+  const { fnArray, argsArray } = await page.getOperatorList();
+  let matrix = new DOMMatrix().scale(page.userUnit || 1);
+  const stack = [];
+  let minimum = Infinity;
+  const transform = (m, a) => a ? m.multiply(new DOMMatrix(a)) : m;
+  function measure(w, h, m = matrix) {
+    if (!(w > 0 && h > 0)) { minimum = 0; return; }
+    const a = m.a / w, b = m.b / w, c = m.c / h, d = m.d / h;
+    const x = a * a + b * b, y = c * c + d * d, cross = a * c + b * d;
+    const pointsPerPixel = Math.sqrt((x + y + Math.hypot(x - y, 2 * cross)) / 2);
+    if (pointsPerPixel > 0) minimum = Math.min(minimum, 72 / pointsPerPixel);
+  }
+  for (let i = 0; i < fnArray.length; i++) {
+    const op = fnArray[i], a = argsArray[i] || [];
+    if (op === ops.save || op === ops.paintFormXObjectBegin || op === ops.beginGroup) {
+      stack.push(matrix);
+      if (op === ops.paintFormXObjectBegin) matrix = transform(matrix, a[0]);
+    } else if (op === ops.restore || op === ops.paintFormXObjectEnd || op === ops.endGroup) {
+      matrix = stack.pop() || matrix;
+    } else if (op === ops.transform) {
+      matrix = transform(matrix, a);
+    } else if (op === ops.paintImageXObject) {
+      measure(a[1], a[2]);
+    } else if (op === ops.paintInlineImageXObject || op === ops.paintImageMaskXObject) {
+      measure(a[0].width, a[0].height);
+    } else if (op === ops.paintInlineImageXObjectGroup) {
+      for (const entry of a[1]) measure(entry.w, entry.h, transform(matrix, entry.transform));
+    } else if (op === ops.paintImageXObjectRepeat) {
+      const objects = a[0].startsWith("g_") ? page.commonObjs : page.objs;
+      const img = objects.has(a[0]) ? objects.get(a[0]) : null;
+      measure(img?.width, img?.height, matrix.scale(a[1], a[2]));
+    } else if (op === ops.paintImageMaskXObjectRepeat) {
+      measure(a[0].width, a[0].height, transform(matrix, [a[1], a[2], a[3], a[4], 0, 0]));
+    } else if (op === ops.paintImageMaskXObjectGroup) {
+      for (const img of a[0]) measure(img.width, img.height, transform(matrix, img.transform));
+    }
+  }
+  return minimum;
 }
 
 async function rasterizePdf(file) {
@@ -62,15 +122,15 @@ async function rasterizePdf(file) {
     const page = await doc.getPage(1);
     const base = page.getViewport({ scale: 1 });
     // Target 300 DPI (PDF user units are 1/72 inch) while staying inside safe canvas limits.
-    let scale = 300 / 72;
-    scale = Math.min(scale, MAX_SOURCE_EDGE / Math.max(base.width, base.height));
-    scale = Math.min(scale, Math.sqrt(MAX_SOURCE_AREA / Math.max(1, base.width * base.height)));
+    const scale = 305 / 72;
     const viewport = page.getViewport({ scale });
+    assertSheetCapacity(Math.ceil(viewport.width), Math.ceil(viewport.height));
     const canvas = makeCanvas(viewport.width, viewport.height);
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvas, canvasContext: ctx, viewport, background: "#ffffff" }).promise;
+    const imageDpi = await embeddedImageDpi(page, pdfjs.OPS);
     return {
       source: canvas,
       width: canvas.width,
@@ -79,7 +139,7 @@ async function rasterizePdf(file) {
       pageCount: doc.numPages,
       physicalWidthMm: (base.width * 25.4) / 72,
       physicalHeightMm: (base.height * 25.4) / 72,
-      dpi: Math.round(scale * 72),
+      dpi: Math.min(scale * 72, imageDpi),
     };
   } finally {
     // NOTE: doc.destroy() deadlocks pdf.js's in-process (fake) worker inside Electron, so the document
@@ -105,6 +165,7 @@ export async function decodeSheetFile(file) {
   } else {
     const decoded = await decodeImageFile(file);
     const img = await loadImage(decoded.url);
+    assertSheetCapacity(img.naturalWidth, img.naturalHeight);
     result = {
       source: img,
       width: img.naturalWidth,
@@ -119,6 +180,16 @@ export async function decodeSheetFile(file) {
   return { ...result, name: file.name, previewUrl };
 }
 
+export async function decodeFaceFile(file) {
+  if (!isPdfFile(file, new Uint8Array(await file.slice(0, 4).arrayBuffer()))) return decodeImageFile(file);
+  const page = await rasterizePdf(file);
+  const url = page.source.toDataURL("image/png");
+  page.source.width = page.source.height = 1;
+  return { url, pixelWidth: page.width, pixelHeight: page.height, convertedFrom: "PDF 第 1 页",
+    sourcePixelWidth: page.physicalWidthMm * page.dpi / 25.4, sourcePixelHeight: page.physicalHeightMm * page.dpi / 25.4,
+    originalPdfWidthMm: page.physicalWidthMm, originalPdfHeightMm: page.physicalHeightMm, sourcePage: 1 };
+}
+
 /** Returns a new decoded sheet rotated clockwise by 90°. */
 export function rotateSheet90(sheet) {
   const { width, height } = sourceSize(sheet.source);
@@ -130,6 +201,7 @@ export function rotateSheet90(sheet) {
   return {
     ...sheet,
     source: canvas,
+    rotation: ((sheet.rotation || 0) + 90) % 360,
     width: canvas.width,
     height: canvas.height,
     physicalWidthMm: sheet.physicalHeightMm,
@@ -243,8 +315,14 @@ export function physicalPlacement(sheet, layout) {
  * Optionally also rasterises the whole aligned sheet (flaps / glue tabs included) for 2D export.
  */
 export function splitSheetToFaces(sheet, layout, placement, { keepSheet = true } = {}) {
-  const { width: natW } = sourceSize(sheet.source);
+  const { width: natW, height: natH } = sourceSize(sheet.source);
   const k = natW / Math.max(1e-6, placement.w); // source pixels per sheet millimetre
+  const sourceScale = Number.isFinite(sheet.dpi) && sheet.physicalWidthMm
+    ? Math.min(k, sheet.dpi * sheet.physicalWidthMm / (25.4 * placement.w)) : k;
+  // For oversized input a density above the production target still provides a full
+  // 305-dpi face crop. Never silently limit a crop to a density below the source or 300 dpi.
+  const sheetScale = Math.min(k, Math.max(305 / 25.4, Math.sqrt(MAX_SOURCE_AREA / (layout.sheetWidth * layout.sheetHeight)) * .999));
+  if (keepSheet) assertSheetCapacity(Math.ceil(layout.sheetWidth * sheetScale), Math.ceil(layout.sheetHeight * sheetScale));
   const slots = getFaceSlots(layout);
   const textures = {};
 
@@ -252,16 +330,20 @@ export function splitSheetToFaces(sheet, layout, placement, { keepSheet = true }
     const faceSlots = slots[faceId];
     if (!faceSlots || faceSlots.length === 0) continue;
     const faceMm = getFaceSizeMm(layout, faceId);
-    let pxPerMm = Math.max(1, k);
-    pxPerMm = Math.min(pxPerMm, MAX_FACE_EDGE / Math.max(faceMm.width, faceMm.height));
-    const fw = Math.max(64, Math.round(faceMm.width * pxPerMm));
-    const fh = Math.max(64, Math.round(faceMm.height * pxPerMm));
+    const faceLimit = Math.min(MAX_SOURCE_EDGE / Math.max(faceMm.width, faceMm.height), Math.sqrt(MAX_FACE_AREA / (faceMm.width * faceMm.height)) * .999);
+    const pxPerMm = Math.min(k, faceLimit);
+    if (pxPerMm + 1e-6 < Math.min(k, 300 / 25.4)) {
+      throw new Error("单个印刷面超过原精度切分容量（4000 万像素）。请分面上传原图并使用单面导出。");
+    }
+    const fw = Math.max(1, Math.ceil(faceMm.width * pxPerMm));
+    const fh = Math.max(1, Math.ceil(faceMm.height * pxPerMm));
     const canvas = makeCanvas(fw, fh);
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, fw, fh);
     ctx.imageSmoothingQuality = "high";
 
+    let usableScale = Math.min(sourceScale, pxPerMm);
     for (const slot of faceSlots) {
       const { panel, region, rotate } = slot;
       const destY = region.v0 * fh;
@@ -274,14 +356,10 @@ export function splitSheetToFaces(sheet, layout, placement, { keepSheet = true }
       const sw = panel.width * k;
       const sh = panel.height * k;
 
-      // Render the panel crop into its own canvas first (handles crops that fall partly outside the image).
-      const crop = makeCanvas(Math.max(1, Math.min(MAX_FACE_EDGE, sw)), Math.max(1, Math.min(MAX_FACE_EDGE, sh)));
-      const cctx = crop.getContext("2d");
-      cctx.fillStyle = "#ffffff";
-      cctx.fillRect(0, 0, crop.width, crop.height);
-      cctx.imageSmoothingQuality = "high";
-      const cs = crop.width / sw;
-      cctx.drawImage(sheet.source, -sx * cs, -sy * cs, natW * cs, sourceSize(sheet.source).height * cs);
+      const slotHeightMm = (region.v1 - region.v0) * faceMm.height;
+      usableScale = Math.min(usableScale,
+        sourceScale * (quarter ? panel.height : panel.width) / faceMm.width,
+        sourceScale * (quarter ? panel.width : panel.height) / slotHeightMm);
 
       ctx.save();
       ctx.beginPath();
@@ -289,29 +367,54 @@ export function splitSheetToFaces(sheet, layout, placement, { keepSheet = true }
       ctx.clip();
       ctx.translate(fw / 2, destY + destH / 2);
       if (rotate) ctx.rotate((-rotate * Math.PI) / 180);
-      ctx.drawImage(crop, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.drawImage(sheet.source, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.restore();
     }
 
     textures[faceId] = {
-      url: canvas.toDataURL("image/jpeg", 0.95),
+      url: canvas.toDataURL("image/png"),
       pixelWidth: fw,
       pixelHeight: fh,
+      sourcePixelWidth: faceMm.width * usableScale,
+      sourcePixelHeight: faceMm.height * usableScale,
+      sourceDpi: usableScale * 25.4,
+      sheetSourceDpi: Math.min(sheetScale, sourceScale) * 25.4,
     };
+    canvas.width = canvas.height = 1;
   }
 
   let alignedSheetUrl = "";
   if (keepSheet) {
-    const ps = Math.min(k, MAX_SHEET_EDGE / Math.max(layout.sheetWidth, layout.sheetHeight));
-    const canvas = makeCanvas(layout.sheetWidth * ps, layout.sheetHeight * ps);
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.imageSmoothingQuality = "high";
-    const { height: natH } = sourceSize(sheet.source);
-    ctx.drawImage(sheet.source, placement.x * ps, placement.y * ps, placement.w * ps, placement.w * (natH / natW) * ps);
-    alignedSheetUrl = canvas.toDataURL("image/jpeg", 0.92);
+    const ps = sheetScale;
+    if (layout.sheetWidth * layout.sheetHeight * ps * ps > ALIGNED_CANVAS_AREA) {
+      alignedSheetUrl = preserveSheetPlacement(sheet, layout, placement, ps);
+    } else {
+      const canvas = makeCanvas(Math.ceil(layout.sheetWidth * ps), Math.ceil(layout.sheetHeight * ps));
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(sheet.source, placement.x * ps, placement.y * ps, placement.w * ps, placement.w * (natH / natW) * ps);
+      alignedSheetUrl = canvas.toDataURL("image/png");
+      canvas.width = canvas.height = 1;
+    }
+    for (const { face, panel, rotate, size } of getLidSkirtSlots(layout)) {
+      const skirt = makeCanvas(Math.ceil(size.width * ps), Math.ceil(size.height * ps));
+      const paint = skirt.getContext("2d");
+      paint.translate(skirt.width / 2, skirt.height / 2);
+      paint.rotate(-rotate * Math.PI / 180);
+      const dw = Math.abs(rotate) === 90 ? skirt.height : skirt.width;
+      const dh = Math.abs(rotate) === 90 ? skirt.width : skirt.height;
+      paint.drawImage(sheet.source, (panel.x - placement.x) * k, (panel.y - placement.y) * k,
+        panel.width * k, panel.height * k, -dw / 2, -dh / 2, dw, dh);
+      const nativeScale = Math.min(ps, sourceScale);
+      textures[face].lidSkirt = {
+        url: skirt.toDataURL("image/png"), fit: "cover", pixelWidth: skirt.width, pixelHeight: skirt.height,
+        sourcePixelWidth: size.width * nativeScale, sourcePixelHeight: size.height * nativeScale, sourceDpi: nativeScale * 25.4,
+      };
+      skirt.width = skirt.height = 1;
+    }
   }
 
-  return { textures, alignedSheetUrl, signature: layoutSignature(layout), sourcePxPerMm: k };
+  return { textures, alignedSheetUrl, signature: layoutSignature(layout), sourcePxPerMm: Math.min(sourceScale, sheetScale) };
 }

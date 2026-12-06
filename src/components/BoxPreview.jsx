@@ -4,7 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { renderFaceCanvas } from "../utils/face-canvas.js";
-import { buildArticulatedPackageModel } from "../utils/box-rig.js";
+import { buildArticulatedPackageModel, STUDIO_FLOOR_Y, CONTACT_SHADOW_Y } from "../utils/box-rig.js";
 
 const foilRoughnessCache = new Map();
 
@@ -291,7 +291,9 @@ function createContactShadow(length, width, strength) {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(length * spread, width * spread), material);
   mesh.name = "contact-shadow";
   mesh.rotation.x = -Math.PI / 2;
-  mesh.position.y = 0.001;
+  // The exterior bottom mask can extend 0.001 units below the board.
+  // Put contact shading between that surface and the receiving floor at -0.002.
+  mesh.position.y = CONTACT_SHADOW_Y;
   mesh.renderOrder = -1;
   mesh.userData.excludeFromExport = true;
   return mesh;
@@ -397,7 +399,7 @@ export function BoxPreview({
     );
     floor.rotation.x = -Math.PI / 2;
     // The box bottom is anchored at y = 0; the floor sits a hair below to avoid z-fighting.
-    floor.position.y = -0.002;
+    floor.position.y = STUDIO_FLOOR_Y;
     floor.receiveShadow = true;
     scene.add(floor);
 

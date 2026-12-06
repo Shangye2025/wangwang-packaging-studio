@@ -26,6 +26,7 @@ export function StagePanel({
   renderSettings,
   printSettings,
   exportBackground,
+  exportColor,
   activeStep,
   activeLayerMode,
   selectedFaceId,
@@ -107,6 +108,7 @@ export function StagePanel({
               craftLayers={craftLayers}
               renderSettings={renderSettings}
               printSettings={printSettings}
+              exportColor={exportColor}
               dielineOptions={dielineOptions}
               onChangeDielineOptions={onChangeDielineOptions}
               selectedFaceId={selectedFaceId}

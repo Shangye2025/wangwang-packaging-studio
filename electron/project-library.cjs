@@ -11,10 +11,12 @@ const TRASH_INDEX_FILE = "trash-index.json";
 const TRANSIENT_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
 const RENAME_RETRY_DELAYS_MS = [12, 24, 48];
 const ID_GENERATION_ATTEMPTS = 5;
-const DATA_IMAGE_PATTERN = /^data:(image\/(?:png|jpeg|webp|svg\+xml));base64,([a-zA-Z0-9+/]+={0,2})$/i;
-const OWNED_IMAGE_PATTERN = /^assets\/([a-f0-9]{64}\.(png|jpg|webp|svg))$/i;
-const MIME_EXTENSIONS = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/svg+xml": "svg" };
-const EXTENSION_MIMES = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", svg: "image/svg+xml" };
+const DATA_IMAGE_PATTERN = /^data:([\w.+-]+\/[\w.+-]+);base64,([a-zA-Z0-9+/]+={0,2})$/i;
+const OWNED_IMAGE_PATTERN = /^assets\/([a-f0-9]{64}\.(png|jpg|webp|svg|pdf|tif|psd|gif|bmp|avif|bin))$/i;
+const MIME_EXTENSIONS = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/svg+xml": "svg",
+  "application/pdf": "pdf", "image/tiff": "tif", "image/vnd.adobe.photoshop": "psd",
+  "image/gif": "gif", "image/bmp": "bmp", "image/avif": "avif", "application/octet-stream": "bin" };
+const EXTENSION_MIMES = Object.fromEntries(Object.entries(MIME_EXTENSIONS).map(([mime, ext]) => [ext, mime]));
 const MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -517,7 +519,8 @@ function createProjectLibrary({ rootPath, now = () => Date.now(), createId = () 
       for (const child of value) await collectMissingAssets(child, directory, key, missing);
     } else if (value && typeof value === "object") {
       for (const [childKey, child] of Object.entries(value)) await collectMissingAssets(child, directory, childKey, missing);
-    } else if (typeof value === "string" && /(?:path|file|asset|url)/i.test(key) && !/^data:|^https?:\/\//i.test(value)) {
+    } else if (typeof value === "string" && value && !/^data:|^https?:\/\//i.test(value) &&
+        (OWNED_IMAGE_PATTERN.test(value) || /^(?:path|file|asset|url)$/i.test(key) || /(?:Path|File|Asset|Url|URL)$/.test(key))) {
       const filePath = value.startsWith("file://") ? new URL(value).pathname : path.resolve(directory, value);
       const present = isWithin(directory, filePath) ? await ownedAssetExists(directory, filePath) : false;
       if (!present) missing.add(value);

@@ -9,7 +9,10 @@ export default defineConfig({
   },
   build: {
     rollupOptions: {
+      input: { index: "index.html", projectReader: "src/utils/open-project-file.js" },
+      preserveEntrySignatures: "exports-only",
       output: {
+        entryFileNames: chunk => chunk.name === "projectReader" ? "project-reader.js" : "assets/[name]-[hash].js",
         manualChunks: {
           react: ["react", "react-dom"],
           three: ["three"],

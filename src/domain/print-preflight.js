@@ -44,10 +44,10 @@ export function evaluatePrintPreflight({ dimensions, textures = {}, bleedMm = 3,
     }
     const face = faceSize(faceId, dimensions);
     const [widthMm, heightMm] = Math.abs(layer.rotation % 180) === 90 ? [face[1], face[0]] : face;
-    const horizontal = layer.pixelWidth * 25.4 / widthMm;
-    const vertical = layer.pixelHeight * 25.4 / heightMm;
+    const horizontal = Math.min(layer.pixelWidth, layer.sourcePixelWidth || Infinity) * 25.4 / widthMm;
+    const vertical = Math.min(layer.pixelHeight, layer.sourcePixelHeight || Infinity) * 25.4 / heightMm;
     const dpi = (layer.fit === "contain" ? Math.max(horizontal, vertical) : Math.min(horizontal, vertical)) / (Number(layer.scale) || 1);
-    faces[faceId] = { dpi: Math.round(dpi), state: dpi >= 250 ? "good" : dpi >= 150 ? "warning" : "low" };
+    faces[faceId] = { dpi: Math.floor(dpi + 1e-7), state: dpi >= 300 ? "good" : dpi >= 150 ? "warning" : "low" };
   }
   return { faces, bleedMm, safeMm, colorMode: "RGB-preview" };
 }

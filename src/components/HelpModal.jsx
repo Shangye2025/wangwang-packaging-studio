@@ -84,6 +84,7 @@ export function HelpModal({ onClose }) {
           <section className="help-section">
             <div className="help-section-title"><span>07</span><h3>快捷键</h3></div>
             <div className="help-shortcuts">
+              <p><span><kbd>Ctrl</kbd><i>+</i><kbd>O</kbd></span><em>打开可编辑源文件 ZIP 或项目 JSON</em></p>
               <p><span><kbd>Ctrl</kbd><i>+</i><kbd>S</kbd></span><em>保存当前项目</em></p>
               <p><span><kbd>Ctrl</kbd><i>+</i><kbd>Z</kbd></span><em>撤销上一步项目修改</em></p>
               <p><span><kbd>Ctrl</kbd><i>+</i><kbd>Shift</kbd><i>+</i><kbd>Z</kbd></span><em>重做已撤销的修改</em></p>

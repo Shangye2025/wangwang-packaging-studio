@@ -23,9 +23,14 @@
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
+    "@tarikjabiri/dxf": "^2.10.1",
     "@vitejs/plugin-react": "^4.7.0",
+    "@zip.js/zip.js": "2.25.1",
     "ag-psd": "^34.2.3",
+    "clipper-lib": "^6.4.2",
     "jspdf": "^4.2.1",
+    "lcms-wasm": "1.0.5",
+    "pdf-lib": "1.17.1",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
@@ -54,10 +59,28 @@
       "!node_modules/**/*"
     ],
     "asar": true,
+    "extraResources": [
+      {
+        "from": "build/press-tools",
+        "to": "press-tools",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
     "extraFiles": [
-      { "from": "docs/作者与许可.txt", "to": "作者与许可.txt" },
-      { "from": "docs/使用说明书.md", "to": "使用说明.md" },
-      { "from": "LICENSE", "to": "LICENSE.txt" }
+      {
+        "from": "docs/作者与许可.txt",
+        "to": "作者与许可.txt"
+      },
+      {
+        "from": "docs/使用说明书.md",
+        "to": "使用说明.md"
+      },
+      {
+        "from": "LICENSE",
+        "to": "LICENSE.txt"
+      }
     ],
     "win": {
       "target": [

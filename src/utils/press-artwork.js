@@ -1,0 +1,206 @@
+import { getFaceSizeMm, getFaceSlots, getLidSkirtSlots, getPressFrame, layoutSignature } from "../domain/dieline-engine.js";
+
+const PRESS_DPI = 300;
+const MAX_PRESS_PIXELS = 250_000_000;
+
+export function getPressRaster(layout, dpi = PRESS_DPI) {
+  if (!layout.includeFlaps) throw new Error("生产刀模必须包含折耳和糊口，请开启「折耳/糊口」。");
+  if (!Number.isFinite(layout.bleedMm) || layout.bleedMm < 3) throw new Error("印刷交付至少需要 3 mm 出血，请调整印刷参数。");
+  const frame = getPressFrame(layout);
+  const width = Math.ceil(frame.width * dpi / 25.4);
+  const height = Math.ceil(frame.height * dpi / 25.4);
+  if (!(width > 0 && height > 0) || width * height > MAX_PRESS_PIXELS) {
+    throw new Error("当前展开面积超出 300 DPI 单张输出上限（2.5 亿像素），请拆版或交由印厂拼版。");
+  }
+  return { ...frame, pixelsX: width, pixelsY: height, sx: width / frame.width, sy: height / frame.height };
+}
+
+function pathFor(polygon) {
+  const path = new Path2D();
+  polygon.forEach(([x, y], i) => i ? path.lineTo(x, y) : path.moveTo(x, y));
+  path.closePath();
+  return path;
+}
+
+const imageCache = new Map();
+
+export function loadHtmlImage(url) {
+  if (!url) return Promise.resolve(null);
+  if (imageCache.has(url)) return imageCache.get(url);
+  const promise = new Promise((resolve) => {
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.onload = () => resolve(image);
+    image.onerror = () => { imageCache.delete(url); resolve(null); };
+    image.src = url;
+  });
+  if (imageCache.size >= 16) imageCache.delete(imageCache.keys().next().value);
+  imageCache.set(url, promise);
+  return promise;
+}
+
+async function decodeArtwork(url) {
+  const image = await loadHtmlImage(url);
+  if (!image) throw new Error("印刷图读取失败，请重新载入素材后再导出。");
+  return image;
+}
+
+export async function preparePressSheet(layout, opts) {
+  const fill = opts.boardFillColor || "#ffffff";
+  const sheetUrl = opts.sheetArtworkUrl;
+  const signature = opts.sheetArtworkSignature;
+  if (sheetUrl && signature && signature !== layoutSignature(layout)) {
+    throw new Error("整版印刷图与当前刀模不匹配，请重新对齐或移除整版图后再导出。");
+  }
+  const sheet = sheetUrl ? await decodeArtwork(sheetUrl) : null;
+  const material = new Path2D();
+  const glue = new Path2D();
+  const panelPaths = new Map();
+  for (const panel of layout.panels) {
+    const path = pathFor(panel.polygon);
+    panelPaths.set(panel.id, path);
+    material.addPath(path);
+    if (panel.role === "glue") glue.addPath(path);
+  }
+  for (const polygon of layout.glueAreas || []) glue.addPath(pathFor(polygon));
+
+  const slots = [];
+  for (const [faceId, faceSlots] of Object.entries(getFaceSlots(layout))) {
+    const layer = opts.textures?.[faceId];
+    if (!layer?.url || !faceSlots.length) continue;
+    const img = await decodeArtwork(layer.url);
+    const size = getFaceSizeMm(layout, faceId);
+    for (const slot of faceSlots) slots.push({ ...slot, size, layer, img, path: panelPaths.get(slot.panel.id) });
+  }
+  for (const slot of getLidSkirtSlots(layout)) {
+    const layer = opts.textures?.[slot.face]?.lidSkirt;
+    if (!layer?.url) continue;
+    slots.push({ ...slot, layer, img: await decodeArtwork(layer.url), path: panelPaths.get(slot.panel.id) });
+  }
+  return { layout, fill, material, glue, sheet, aligned: Boolean(signature), slots };
+}
+
+// Place the original image directly in paper coordinates. Splitting a large sheet into
+// RIP-sized bands must never rasterize a face into a smaller intermediate texture.
+function paintSlot(ctx, { panel, region, rotate, size, layer, img, path }, fill) {
+  ctx.save();
+  ctx.clip(path);
+  ctx.fillStyle = fill;
+  ctx.fillRect(panel.x, panel.y, panel.width, panel.height);
+  ctx.translate(panel.x + panel.width / 2, panel.y + panel.height / 2);
+  ctx.rotate(rotate * Math.PI / 180);
+  const quarter = Math.abs(rotate % 180) === 90;
+  ctx.scale((quarter ? panel.height : panel.width) / size.width,
+    (quarter ? panel.width : panel.height) / (size.height * (region.v1 - region.v0)));
+  ctx.translate((Number(layer.offsetX) || 0) * size.width,
+    size.height * (0.5 - (region.v0 + region.v1) / 2 - (Number(layer.offsetY) || 0)));
+  const angle = Number(layer.rotation) || 0;
+  ctx.rotate(angle * Math.PI / 180);
+  ctx.scale(layer.flipX ? -1 : 1, layer.flipY ? -1 : 1);
+  const turn = Math.abs(angle % 180) === 90;
+  let w = turn ? size.height : size.width;
+  let h = turn ? size.width : size.height;
+  const zoom = Number(layer.scale) || 1;
+  if (layer.fit === "contain") {
+    const fit = Math.min(w / img.naturalWidth, h / img.naturalHeight);
+    w = img.naturalWidth * fit;
+    h = img.naturalHeight * fit;
+  }
+  ctx.drawImage(img, -w * zoom / 2, -h * zoom / 2, w * zoom, h * zoom);
+  ctx.restore();
+}
+
+// Grow actual edge colours into waste only. A distance rank in the temporary alpha
+// channel resolves competing edges at concave corners. Opaque pixels are never overwritten.
+function extendToBleed(data, w, h, frame, left, top, edges, bleed, transparentWaste) {
+  const pixels = new Uint32Array(data.buffer, data.byteOffset, w * h);
+  const radius = Math.max(frame.sx, frame.sy) * bleed;
+  const radius2 = radius * radius;
+  for (const edge of radius > 0 ? edges : []) {
+    const ax = (edge.x1 - frame.x) * frame.sx - left;
+    const ay = (edge.y1 - frame.y) * frame.sy - top;
+    const dx = (edge.x2 - edge.x1) * frame.sx;
+    const dy = (edge.y2 - edge.y1) * frame.sy;
+    const len2 = dx * dx + dy * dy;
+    if (!len2) continue;
+    const length = Math.sqrt(len2);
+    const nx = -dy / length, ny = dx / length;
+    const minX = Math.max(0, Math.floor(Math.min(ax, ax + dx) - radius));
+    const maxX = Math.min(w - 1, Math.ceil(Math.max(ax, ax + dx) + radius));
+    const minY = Math.max(0, Math.floor(Math.min(ay, ay + dy) - radius));
+    const maxY = Math.min(h - 1, Math.ceil(Math.max(ay, ay + dy) + radius));
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        const dest = y * w + x;
+        const alpha = data[dest * 4 + 3];
+        if (alpha === 255) continue;
+        const t = Math.max(0, Math.min(1, ((x + 0.5 - ax) * dx + (y + 0.5 - ay) * dy) / len2));
+        const qx = ax + t * dx, qy = ay + t * dy;
+        const d2 = (x + 0.5 - qx) ** 2 + (y + 0.5 - qy) ** 2;
+        if (d2 > radius2) continue;
+        const rank = 1 + Math.round(225 * (1 - d2 / radius2));
+        if (alpha >= rank) continue;
+        // At the extreme vertex move the sample a few pixels along the segment so an
+        // acute/chamfered corner samples solid paper instead of transparent antialias.
+        const end = Math.min(0.5, 2 / length);
+        const insideT = Math.max(end, Math.min(1 - end, t));
+        const qix = ax + insideT * dx, qiy = ay + insideT * dy;
+        for (const n of [1.5, -1.5, 3, -3]) {
+          const u = Math.floor(qix + n * nx), v = Math.floor(qiy + n * ny);
+          if (u < 0 || v < 0 || u >= w || v >= h) continue;
+          const src = v * w + u;
+          if (data[src * 4 + 3] !== 255) continue;
+          pixels[dest] = pixels[src];
+          data[dest * 4 + 3] = rank;
+          break;
+        }
+      }
+    }
+  }
+  for (let i = 0; i < data.length; i += 4) {
+    if (!data[i + 3]) {
+      if (transparentWaste) continue;
+      data[i] = data[i + 1] = data[i + 2] = 255;
+    }
+    data[i + 3] = 255;
+  }
+}
+
+export function renderPressTile(sheet, frame, x, y, width, height, transparentWaste = false) {
+  const { layout, fill, glue, material, slots } = sheet;
+  const pad = Math.ceil(layout.bleedMm * Math.max(frame.sx, frame.sy)) + 5;
+  const left = x - pad, top = y - pad;
+  const canvas = document.createElement("canvas");
+  canvas.width = width + 2 * pad;
+  canvas.height = height + 2 * pad;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.setTransform(frame.sx, 0, 0, frame.sy, -frame.x * frame.sx - left, -frame.y * frame.sy - top);
+  ctx.fillStyle = fill;
+  ctx.fill(material);
+  ctx.imageSmoothingQuality = "high";
+  if (sheet.sheet) {
+    ctx.save();
+    ctx.clip(material);
+    if (sheet.aligned) ctx.drawImage(sheet.sheet, 0, 0, layout.sheetWidth, layout.sheetHeight);
+    else {
+      const f = getPressFrame(layout);
+      ctx.drawImage(sheet.sheet, f.x, f.y, f.width, f.height);
+    }
+    ctx.restore();
+  }
+  for (const slot of slots) paintSlot(ctx, slot, fill);
+  // A glue ear has no ink to extend. Exclude it from the edge sampling so its
+  // paper white cannot steal a neighbouring printed edge's bleed in shared waste.
+  ctx.save();
+  ctx.globalCompositeOperation = "destination-out";
+  ctx.fill(glue);
+  ctx.restore();
+  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  extendToBleed(image.data, canvas.width, canvas.height, frame, left, top, layout.cutLines, layout.bleedMm, transparentWaste);
+  ctx.putImageData(image, 0, 0);
+  ctx.fillStyle = "#fff";
+  ctx.fill(glue);
+  const tile = ctx.getImageData(pad, pad, width, height);
+  canvas.width = canvas.height = 1;
+  return tile;
+}
