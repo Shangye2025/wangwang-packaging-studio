@@ -11,6 +11,9 @@ await fs.rm(outputDir, { recursive: true, force: true });
 await fs.mkdir(appDir, { recursive: true });
 
 await fs.cp(electronRuntimeDir, outputDir, { recursive: true });
+await fs.copyFile(path.join(root, "LICENSE"), path.join(outputDir, "LICENSE.txt"));
+await fs.copyFile(path.join(root, "docs", "作者与许可.txt"), path.join(outputDir, "作者与许可.txt"));
+await fs.copyFile(path.join(root, "docs", "使用说明书.md"), path.join(outputDir, "使用说明.md"));
 await fs.cp(path.join(root, "dist"), path.join(appDir, "dist"), { recursive: true });
 await fs.cp(path.join(root, "electron"), path.join(appDir, "electron"), { recursive: true });
 await fs.cp(path.join(root, "build"), path.join(appDir, "build"), { recursive: true });

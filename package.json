@@ -2,7 +2,7 @@
   "name": "packaging-studio-mvp",
   "version": "0.1.0",
   "productName": "汪汪队包装生成",
-  "description": "汪汪队包装生成 / WangWang Packaging Studio desktop packaging render tool.",
+  "description": "汪汪队包装生成二次开发版。原作者 Elana（Elana-va），Shangye2025 维护本分支的纸盒开合、刀模与 Windows 便携版。",
   "license": "MIT",
   "main": "electron/main.cjs",
   "private": true,
@@ -54,6 +54,11 @@
       "!node_modules/**/*"
     ],
     "asar": true,
+    "extraFiles": [
+      { "from": "docs/作者与许可.txt", "to": "作者与许可.txt" },
+      { "from": "docs/使用说明书.md", "to": "使用说明.md" },
+      { "from": "LICENSE", "to": "LICENSE.txt" }
+    ],
     "win": {
       "target": [
         {

@@ -1,0 +1,21 @@
+汪汪队包装生成 · 作者与许可
+
+原作者　Elana（GitHub 账号 Elana-va）
+原项目　WangWang Packaging Studio（汪汪队包装生成）
+https://github.com/Elana-va/wangwang-packaging-studio
+
+Elana 发起并公开了原项目。今天能在桌面上给包装六面贴图、预览材质和工艺、
+管理项目、导出效果图和模型，来自原项目打下的基础。感谢 Elana 和上游贡献者。
+
+二次开发与本版维护　Shangye2025
+https://github.com/Shangye2025/wangwang-packaging-studio
+
+本版在原项目上增加了八种盒型的开合预览、2D 刀模与 3D 分屏、整版印刷图对齐，
+修正了部分尺寸下的开盒穿模，并提供 Windows x64 便携包。
+本版的源码、更新说明和下载由 Shangye2025 在上述二次开发仓库发布。
+
+原项目及本版沿用 MIT 许可证。原版权声明如下。
+Copyright (c) 2026 WangWang Packaging Studio contributors
+
+完整许可条款见程序旁的 LICENSE.txt。再分发时，请保留原版权声明和许可全文。
+原项目许可证　https://github.com/Elana-va/wangwang-packaging-studio/blob/5aedcd1cac1c00fde3603d6fc8c4e88e3050c111/LICENSE
