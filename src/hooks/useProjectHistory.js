@@ -9,16 +9,18 @@ function clone(value) {
 export function createProjectHistoryStore({ limit = 30 } = {}) {
   let past = [];
   let future = [];
+  let lastEditAt = null;
 
   return {
     checkpoint(snapshot, label = "项目修改", coalesceMs = 0) {
       const now = Date.now();
       const latest = past[past.length - 1];
-      if (coalesceMs > 0 && latest?.label === label && now - latest.createdAt <= coalesceMs) {
-        future = [];
+      if (coalesceMs > 0 && lastEditAt !== null && latest?.label === label && now - lastEditAt <= coalesceMs) {
+        lastEditAt = now;
         return false;
       }
       past.push({ snapshot: clone(snapshot), label, createdAt: now });
+      lastEditAt = coalesceMs > 0 ? now : null;
       if (past.length > limit) past = past.slice(-limit);
       future = [];
       return true;
@@ -26,18 +28,21 @@ export function createProjectHistoryStore({ limit = 30 } = {}) {
     undo(currentSnapshot) {
       const target = past.pop();
       if (!target) return null;
+      lastEditAt = null;
       future.unshift({ snapshot: clone(currentSnapshot), label: target.label, createdAt: Date.now() });
       return { ...target, snapshot: clone(target.snapshot) };
     },
     redo(currentSnapshot) {
       const target = future.shift();
       if (!target) return null;
+      lastEditAt = null;
       past.push({ snapshot: clone(currentSnapshot), label: target.label, createdAt: Date.now() });
       return { ...target, snapshot: clone(target.snapshot) };
     },
     clear() {
       past = [];
       future = [];
+      lastEditAt = null;
     },
     canUndo: () => past.length > 0,
     canRedo: () => future.length > 0,

@@ -1,10 +1,36 @@
 const path = require("node:path");
 const fs = require("node:fs/promises");
+const fsSync = require("node:fs");
 const { pathToFileURL } = require("node:url");
 const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
 const { readAiSettings, saveAiSettings, clearAiSettings } = require("./secure-store.cjs");
 const aiProviders = require("./ai-providers/index.cjs");
 const { createProjectLibrary } = require("./project-library.cjs");
+
+// Green/portable mode: when packaged and a `portable.mode` marker or `data/` folder
+// sits next to the executable, store userData locally in `data/` so projects travel
+// with the folder across PCs. Falls back to %APPDATA% if the folder is read-only.
+function configurePortableUserData() {
+  if (!app.isPackaged) return;
+  const exeDir = path.dirname(process.execPath);
+  const portableMarker = path.join(exeDir, "portable.mode");
+  const portableDataDir = path.join(exeDir, "data");
+  if (!fsSync.existsSync(portableMarker) && !fsSync.existsSync(portableDataDir)) {
+    return;
+  }
+  try {
+    fsSync.mkdirSync(portableDataDir, { recursive: true });
+    const probe = path.join(portableDataDir, ".write-test");
+    fsSync.writeFileSync(probe, "ok");
+    fsSync.unlinkSync(probe);
+    app.setPath("userData", portableDataDir);
+  } catch {
+    // Keep OS default userData path when executable folder is read-only.
+  }
+}
+
+configurePortableUserData();
+app.commandLine.appendSwitch("lang", "zh-CN");
 
 const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
 const isSmokeTest = process.env.ELECTRON_SMOKE_TEST === "1";
@@ -94,13 +120,13 @@ function createProjectReadme(project) {
     `导出时间：${new Date().toLocaleString("zh-CN", { hour12: false })}`,
     "",
     "文件说明：",
-    "- project.json：项目数据，请用本软件的 Open Folder 打开。",
+    "- project.json：项目数据，请用本软件的“打开项目文件夹”功能打开。",
     "- preview.png：当前项目预览图，可直接发给客户查看。",
     "- assets/print：六面印刷图素材。",
     "- assets/craft：工艺 mask 素材。",
     "",
     "建议：",
-    "- 需要继续修改时，请在本软件中使用 Open Folder 打开整个文件夹。",
+    "- 需要继续修改时，请在本软件中使用“打开项目文件夹”打开整个文件夹。",
     "- 需要给客户看图时，优先发送 preview.png 或导出的 PNG 效果图。",
     "- 需要 3D 展示时，请导出 GLB，并使用 Windows 3D Viewer、Blender 或在线 glTF Viewer 打开。",
     "",
@@ -187,6 +213,37 @@ function createMainWindow() {
   });
 
   window.removeMenu();
+  window.__forceClosing = false;
+
+  const notifyMaximized = () => {
+    if (!window.isDestroyed()) {
+      window.webContents.send("window:maximized-change", window.isMaximized());
+    }
+  };
+  window.on("maximize", notifyMaximized);
+  window.on("unmaximize", notifyMaximized);
+
+  // Electron silently cancels window.close() when renderer's beforeunload calls
+  // preventDefault() unless will-prevent-unload handles it explicitly.
+  window.webContents.on("will-prevent-unload", (event) => {
+    if (window.__forceClosing || isSmokeTest) {
+      event.preventDefault();
+      return;
+    }
+    const choice = dialog.showMessageBoxSync(window, {
+      type: "question",
+      buttons: ["保存并退出", "不保存直接退出", "取消"],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true,
+      title: "确认退出",
+      message: "当前项目有未保存的修改",
+      detail: "请选择保存当前项目后再退出，或直接放弃未保存的修改。",
+    });
+    if (choice === 0 || choice === 1) {
+      window.webContents.send("window:save-and-close", choice === 1 ? "discard" : "save");
+    }
+  });
 
   window.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -251,9 +308,9 @@ registerProjectLibraryHandler("project-library:restore-version", (library, proje
 ipcMain.handle("project:save-file", async (_event, project) => {
   const defaultName = `${safeFileName(project?.project?.name || project?.name)}.json`;
   const result = await dialog.showSaveDialog({
-    title: "Save Packaging Project",
+    title: "保存包装项目",
     defaultPath: defaultName,
-    filters: [{ name: "Packaging Project JSON", extensions: ["json"] }],
+    filters: [{ name: "包装项目文件 (JSON)", extensions: ["json"] }],
   });
 
   if (result.canceled || !result.filePath) {
@@ -266,7 +323,7 @@ ipcMain.handle("project:save-file", async (_event, project) => {
 
 ipcMain.handle("project:save-folder", async (_event, project) => {
   const result = await dialog.showOpenDialog({
-    title: "Select Project Folder",
+    title: "选择项目保存文件夹",
     defaultPath: path.join(app.getPath("documents"), safeFileName(project?.name)),
     properties: ["openDirectory", "createDirectory", "promptToCreate"],
   });
@@ -299,9 +356,9 @@ ipcMain.handle("project:save-folder", async (_event, project) => {
 
 ipcMain.handle("project:open-file", async () => {
   const result = await dialog.showOpenDialog({
-    title: "Open Packaging Project",
+    title: "打开包装项目",
     properties: ["openFile"],
-    filters: [{ name: "Packaging Project JSON", extensions: ["json"] }],
+    filters: [{ name: "包装项目文件 (JSON)", extensions: ["json"] }],
   });
 
   if (result.canceled || result.filePaths.length === 0) {
@@ -319,7 +376,7 @@ ipcMain.handle("project:open-file", async () => {
 
 ipcMain.handle("project:open-folder", async () => {
   const result = await dialog.showOpenDialog({
-    title: "Open Packaging Project Folder",
+    title: "打开包装项目文件夹",
     properties: ["openDirectory"],
   });
 
@@ -408,8 +465,23 @@ ipcMain.handle("window:toggle-maximize", (event) => {
   return { ok: true, maximized: true };
 });
 
+ipcMain.handle("window:is-maximized", (event) => {
+  const window = BrowserWindow.fromWebContents(event.sender);
+  return Boolean(window && window.isMaximized());
+});
+
 ipcMain.handle("window:close", (event) => {
-  BrowserWindow.fromWebContents(event.sender)?.close();
+  const window = BrowserWindow.fromWebContents(event.sender);
+  if (!window || window.isDestroyed()) return { ok: false };
+  window.close();
+  return { ok: true };
+});
+
+ipcMain.handle("window:force-close", (event) => {
+  const window = BrowserWindow.fromWebContents(event.sender);
+  if (!window || window.isDestroyed()) return { ok: false };
+  window.__forceClosing = true;
+  window.close();
   return { ok: true };
 });
 

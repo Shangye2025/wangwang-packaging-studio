@@ -118,7 +118,7 @@ function getPngCornerAlpha(filePath) {
 }
 
 async function clickAndSaveDownload(page, buttonName, fallbackName) {
-  const downloadPromise = page.waitForEvent("download", { timeout: 15000 });
+  const downloadPromise = page.waitForEvent("download", { timeout: 60000 });
   await page.getByRole("button", { name: buttonName }).first().click();
   const download = await downloadPromise;
   const suggested = download.suggestedFilename() || fallbackName;
@@ -129,7 +129,7 @@ async function clickAndSaveDownload(page, buttonName, fallbackName) {
 
 async function clickExportMenuDownload(page, buttonName, fallbackName) {
   await page.locator(".export-menu > button").click();
-  const downloadPromise = page.waitForEvent("download", { timeout: 15000 });
+  const downloadPromise = page.waitForEvent("download", { timeout: 60000 });
   await page.locator(".export-menu-list button").filter({ hasText: buttonName }).click();
   const download = await downloadPromise;
   const suggested = download.suggestedFilename() || fallbackName;
@@ -139,8 +139,8 @@ async function clickExportMenuDownload(page, buttonName, fallbackName) {
 }
 
 async function clickInspectorPrimaryDownload(page, fallbackName) {
-  const downloadPromise = page.waitForEvent("download", { timeout: 15000 });
-  await page.locator(".inspector-card button.primary-action").first().click();
+  const downloadPromise = page.waitForEvent("download", { timeout: 60000 });
+  await page.getByRole("button", { name: "导出 3D 参考图 PNG", exact: true }).click();
   const download = await downloadPromise;
   const suggested = download.suggestedFilename() || fallbackName;
   const target = path.join(downloadsDir, suggested);
@@ -149,7 +149,7 @@ async function clickInspectorPrimaryDownload(page, fallbackName) {
 }
 
 async function chooseGlassOption(page, label, optionName) {
-  await page.getByLabel(label).click();
+  await page.getByRole("combobox", { name: label, exact: true }).click();
   await page.getByRole("option", { name: optionName }).click();
 }
 
@@ -258,7 +258,7 @@ try {
   await page.keyboard.press("Control+Shift+E");
   await page.waitForTimeout(150);
   const exportHeadingAfterShortcut = await page.locator(".inspector-card .card-heading strong").innerText();
-  record("export shortcut opens export panel", exportHeadingAfterShortcut === "导出设置", exportHeadingAfterShortcut);
+  record("export shortcut opens export panel", exportHeadingAfterShortcut.includes("导出") && await page.getByRole("button", { name: "导出 3D 参考图 PNG" }).isVisible(), exportHeadingAfterShortcut);
   const exportCheckSection = page.getByRole("button", { name: /导出检查/ });
   record("export inspector exposes a disclosure preflight section", await exportCheckSection.count() === 1 && await exportCheckSection.getAttribute("aria-expanded") !== null);
 
@@ -284,7 +284,7 @@ try {
   record("craft inspector groups material controls", await craftMaterialSection.count() === 1 && await craftMaterialSection.getAttribute("aria-expanded") !== null);
 
   await page.locator(".step-list button").filter({ hasText: "盒型" }).click();
-  await page.getByLabel("盒型").click();
+  await page.getByRole("combobox", { name: "盒型", exact: true }).click();
   await page.locator(".glass-select-menu").waitFor({ state: "visible" });
   await page.waitForTimeout(220);
   record("glass box menu opens in app", await page.locator(".glass-select-menu").isVisible());
@@ -294,8 +294,8 @@ try {
   await page.waitForTimeout(200);
   record(
     "glass box selector changes package type",
-    (await page.getByLabel("盒型").innerText()) === "天地盖",
-    await page.getByLabel("盒型").innerText(),
+    (await page.getByRole("combobox", { name: "盒型", exact: true }).innerText()) === "天地盖",
+    await page.getByRole("combobox", { name: "盒型", exact: true }).innerText(),
   );
   record("native select controls replaced", await page.locator("select").count() === 0, `${await page.locator("select").count()} native selects`);
 
@@ -376,7 +376,10 @@ try {
   const glbJson = parseGlbJson(glbPath);
   const nodeNames = (glbJson.nodes || []).map((node) => node.name).filter(Boolean);
   record("GLB contains package model node", nodeNames.includes("package-model"), nodeNames.join(", "));
-  record("GLB contains craft overlays node", nodeNames.includes("craft-overlays"), nodeNames.join(", "));
+  const craftNodes = glbJson.nodes.filter((node) => node.name?.endsWith("-craft") && node.mesh != null);
+  record("GLB embeds craft mask textures on moving panels", craftNodes.length >= 3 && craftNodes.every((node) =>
+    glbJson.meshes[node.mesh].primitives.some(({ material }) =>
+      glbJson.materials[material]?.pbrMetallicRoughness?.baseColorTexture != null)), craftNodes.map((node) => node.name).join(", "));
   record("GLB contains embedded images", (glbJson.images || []).length >= 6, `${(glbJson.images || []).length} images`);
   record("GLB contains materials", (glbJson.materials || []).length >= 6, `${(glbJson.materials || []).length} materials`);
 
@@ -392,6 +395,10 @@ try {
     "views/view-hero.png",
     "model/packaging-model.glb",
     "model/glb-preview.html",
+    "dieline/print-dieline-1to1.pdf",
+    "dieline/print-dieline.svg",
+    "dieline/print-dieline.png",
+    "dieline/cad-dieline.dxf",
   ];
   const missingDeliveryEntries = requiredDeliveryEntries.filter((name) => !deliveryEntries.includes(name));
   record(

@@ -20,7 +20,7 @@ function CraftPreviewComparison({ printLayer, craftLayer }) {
 
 export function PrintCraftInspector({
   activeLayerMode, faces, textures, craftLayers, selectedFaceId, selectedFace,
-  selectedLayer, renderSettings, onSelectFace, onMultiUpload, onLayerPointerDown,
+  selectedLayer, renderSettings, onSelectFace, onMultiUpload, onQuickFillAllFaces, onImportSheet, sheetImportBusy, onLayerPointerDown,
   onLayerPointerMove, onLayerPointerEnd, onAssignPrint, onAssignCraft,
   onCreateCraftPreset, onOpenCraftMaskEditor, onOpenPrintEditor, onUpdateLayer,
   onClearLayer, onRenderSettingChange,
@@ -38,6 +38,19 @@ export function PrintCraftInspector({
         <strong>{isCraft ? "工艺层" : "印刷图"}</strong>
       </div>
 
+      {!isCraft && (
+        <label className={`sheet-import-hero ${sheetImportBusy ? "is-busy" : ""}`}>
+          <strong>{sheetImportBusy ? "正在解析展开图..." : "一键导入整张展开图 (JPG / PNG / PDF)"}</strong>
+          <span>上传印厂完整平面展开稿，对准刀线后自动切分六面并贴到 3D 盒子（也支持 TIF / PSD）</span>
+          <input
+            type="file"
+            accept="image/*,.pdf,application/pdf,.tif,.tiff,.psd"
+            disabled={sheetImportBusy}
+            onChange={(event) => { const f = event.target.files?.[0]; if (f) onImportSheet?.(f); event.target.value = ""; }}
+          />
+        </label>
+      )}
+
       <InspectorSection id={`${activeLayerMode}-faces`} title="包装面" summary={`${assignedCount}/6 已设置`}>
         <FaceGrid faces={faces} textures={textures} craftLayers={craftLayers} selectedFaceId={selectedFaceId} activeLayerMode={activeLayerMode} onSelectFace={onSelectFace} />
       </InspectorSection>
@@ -50,11 +63,18 @@ export function PrintCraftInspector({
           </div>
         )}
         {!isCraft && (
-          <label className="upload-drop">
-            <strong>批量上传六面印刷图</strong>
-            <span>优先按文件名 front/top/right 自动匹配，其余按顺序补齐</span>
-            <input type="file" accept="image/*" multiple onChange={(event) => onMultiUpload(event.target.files)} />
-          </label>
+          <div className="print-quick-import-grid">
+            <label className="upload-drop">
+              <strong>批量上传六面印刷图</strong>
+              <span>支持 PNG / JPG / TIF(CMYK) / PSD，按文件名自动匹配</span>
+              <input type="file" accept="image/*,.tif,.tiff,.psd" multiple onChange={(event) => { onMultiUpload(event.target.files); event.target.value = ""; }} />
+            </label>
+            <label className="upload-drop quick-fill-drop">
+              <strong>单图一键铺满六面</strong>
+              <span>传 1 张主图（含 TIF/PSD）直接出 3D + 2D 印刷刀模</span>
+              <input type="file" accept="image/*,.tif,.tiff,.psd" onChange={(event) => { const f = event.target.files?.[0]; if (f) onQuickFillAllFaces?.(f); event.target.value = ""; }} />
+            </label>
+          </div>
         )}
         {isCraft && !hasPrintBase && (
           <div className="craft-empty-actions">
@@ -76,7 +96,7 @@ export function PrintCraftInspector({
             {selectedLayer?.url ? <img src={selectedLayer.url} alt={selectedLayer.name} /> : <span>{selectedFace.label}</span>}
           </div>
           <div><strong>{selectedFace.label}</strong><small>{selectedLayer?.name || (isCraft ? "上传透明 PNG 作为工艺 mask" : selectedFace.hint)}</small></div>
-          <label className="file-button">{selectedLayer ? "替换" : "上传"}<input type="file" accept="image/*" disabled={isCraft && !hasPrintBase} onChange={(event) => (isCraft ? onAssignCraft(selectedFaceId, event.target.files?.[0]) : onAssignPrint(selectedFaceId, event.target.files?.[0]))} /></label>
+          <label className="file-button">{selectedLayer ? "替换" : "上传"}<input type="file" accept="image/*,.tif,.tiff,.psd" disabled={isCraft && !hasPrintBase} onChange={(event) => { const f = event.target.files?.[0]; if (f) { if (isCraft) onAssignCraft(selectedFaceId, f); else onAssignPrint(selectedFaceId, f); } event.target.value = ""; }} /></label>
         </div>
       </InspectorSection>
 

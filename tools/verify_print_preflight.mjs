@@ -7,6 +7,10 @@ assert.deepEqual(applyDimensionPreset("mailer-medium"), { length: 300, width: 22
 assert.deepEqual(updateDimensionWithRatio({ length: 300, width: 200, height: 100 }, "length", 600, true), { length: 600, width: 400, height: 200 });
 assert.deepEqual(updateDimensionWithRatio({ length: 300, width: 200, height: 100 }, "length", 600, false), { length: 600, width: 200, height: 100 });
 
+assert.deepEqual(updateDimensionWithRatio({ length: 600, width: 200, height: 100 }, "width", 1200, true), { length: 1200, width: 400, height: 200 });
+assert.deepEqual(updateDimensionWithRatio({ length: 100, width: 40, height: 20 }, "length", 20, true), { length: 100, width: 40, height: 20 });
+assert.deepEqual(updateDimensionWithRatio({ length: 100, width: 50, height: 30 }, "length", 101.5, true), { length: 101.5, width: 50.75, height: 30.45 });
+
 const printResult = evaluatePrintPreflight({
   dimensions: { length: 300, width: 200, height: 100 },
   textures: { front: { url: "data:image/png;base64,dGVzdA==", pixelWidth: 3600, pixelHeight: 1600 } },
@@ -15,6 +19,12 @@ const printResult = evaluatePrintPreflight({
 });
 assert.ok(printResult.faces.front.dpi > 250);
 assert.equal(printResult.faces.front.state, "good");
+
+const rotated = evaluatePrintPreflight({
+  dimensions: { length: 254, width: 254, height: 127 },
+  textures: { front: { url: "image.png", pixelWidth: 3000, pixelHeight: 1500, rotation: 90, scale: 2 } },
+});
+assert.equal(rotated.faces.front.dpi, 75);
 
 const svg = createDielineSvg({ dimensions: { length: 300, width: 200, height: 100 }, bleedMm: 3, safeMm: 5 });
 assert.match(svg, /<svg/);

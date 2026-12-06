@@ -1,3 +1,4 @@
+import { NumericDraftInput } from "./NumericDraftInput.jsx";
 import { InspectorSection } from "./InspectorSection.jsx";
 
 const faceLabels = { top: "顶面", front: "正面", right: "右侧", left: "左侧", back: "背面", bottom: "底面" };
@@ -16,8 +17,8 @@ export function PrintProductionInspector({ settings, result, onSettingsChange, o
       </div>
       <label className="toggle-row"><input type="checkbox" checked={settings.lockRatio} onChange={(event) => onSettingsChange({ lockRatio: event.target.checked })} /><span>锁定长宽高比例</span></label>
       <div className="production-number-grid">
-        <label>出血<input aria-label="出血" type="number" min="0" max="20" step="0.5" value={settings.bleedMm} onChange={(event) => onSettingsChange({ bleedMm: Number(event.target.value) })} /><small>mm</small></label>
-        <label>安全区<input aria-label="安全区" type="number" min="0" max="30" step="0.5" value={settings.safeMm} onChange={(event) => onSettingsChange({ safeMm: Number(event.target.value) })} /><small>mm</small></label>
+        <label>出血<NumericDraftInput aria-label="出血" min={0} max={20} step="0.5" value={settings.bleedMm} onCommit={(value) => onSettingsChange({ bleedMm: value })} /><small>mm</small></label>
+        <label>安全区<NumericDraftInput aria-label="安全区" min={0} max={30} step="0.5" value={settings.safeMm} onCommit={(value) => onSettingsChange({ safeMm: value })} /><small>mm</small></label>
       </div>
       <div className="dpi-list">
         {Object.entries(result.faces).map(([faceId, face]) => <span className={`dpi-${face.state}`} key={faceId}>{faceLabels[faceId]}：{face.dpi ? `${face.dpi} DPI` : face.state === "missing" ? "未上传" : "像素未知"}</span>)}

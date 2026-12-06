@@ -38,5 +38,17 @@ contextBridge.exposeInMainWorld("packagingStudioDesktop", {
   cancelAiTask: (taskId) => ipcRenderer.invoke("ai:cancel-task", taskId),
   minimizeWindow: () => ipcRenderer.invoke("window:minimize"),
   toggleMaximizeWindow: () => ipcRenderer.invoke("window:toggle-maximize"),
+  isWindowMaximized: () => ipcRenderer.invoke("window:is-maximized"),
   closeWindow: () => ipcRenderer.invoke("window:close"),
+  forceCloseWindow: () => ipcRenderer.invoke("window:force-close"),
+  onWindowMaximizedChange: (listener) => {
+    const wrapped = (_event, maximized) => listener(Boolean(maximized));
+    ipcRenderer.on("window:maximized-change", wrapped);
+    return () => ipcRenderer.removeListener("window:maximized-change", wrapped);
+  },
+  onSaveAndCloseRequest: (listener) => {
+    const wrapped = (_event, action) => listener(action);
+    ipcRenderer.on("window:save-and-close", wrapped);
+    return () => ipcRenderer.removeListener("window:save-and-close", wrapped);
+  },
 });

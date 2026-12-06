@@ -25,4 +25,11 @@ coalesced.checkpoint(snapshot(10), "曝光", 1000);
 coalesced.checkpoint(snapshot(11), "曝光", 1000);
 assert.equal(coalesced.inspect().past.length, 1, "continuous changes with the same label coalesce");
 
+const branch = createProjectHistoryStore();
+branch.checkpoint(snapshot(1), "尺寸", 1000);
+branch.checkpoint(snapshot(2), "厚度");
+branch.undo(snapshot(3));
+branch.checkpoint(snapshot(2), "尺寸", 1000);
+assert.deepEqual(branch.undo(snapshot(4)).snapshot, snapshot(2), "editing after undo starts a new gesture");
+
 console.log("PASS project history checkpoint, undo, redo, branch, limit and coalescing");

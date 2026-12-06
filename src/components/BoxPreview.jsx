@@ -3,50 +3,44 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-
-const faceOrder = ["right", "left", "top", "bottom", "front", "back"];
-const faceColors = {
-  right: "#b43b35",
-  left: "#9f312d",
-  top: "#f3ead3",
-  bottom: "#ece7dd",
-  front: "#b13632",
-  back: "#8f2b29",
-};
-
-const overlayFaceSpecs = {
-  right: { position: (l, h, w) => [l / 2 + 0.004, 0, 0], rotation: [0, Math.PI / 2, 0], size: (l, h, w) => [w, h] },
-  left: { position: (l, h, w) => [-l / 2 - 0.004, 0, 0], rotation: [0, -Math.PI / 2, 0], size: (l, h, w) => [w, h] },
-  top: { position: (l, h, w) => [0, h / 2 + 0.004, 0], rotation: [-Math.PI / 2, 0, 0], size: (l, h, w) => [l, w] },
-  bottom: { position: (l, h, w) => [0, -h / 2 - 0.004, 0], rotation: [Math.PI / 2, 0, 0], size: (l, h, w) => [l, w] },
-  front: { position: (l, h, w) => [0, 0, w / 2 + 0.004], rotation: [0, 0, 0], size: (l, h, w) => [l, h] },
-  back: { position: (l, h, w) => [0, 0, -w / 2 - 0.004], rotation: [0, Math.PI, 0], size: (l, h, w) => [l, h] },
-};
+import { renderFaceCanvas } from "../utils/face-canvas.js";
+import { buildArticulatedPackageModel } from "../utils/box-rig.js";
 
 const foilRoughnessCache = new Map();
 
-function createStudioBackdropTexture() {
+const DEFAULT_STAGE_BACKDROP = {
+  top: "#1b1e24",
+  mid: "#30343c",
+  bottom: "#17191f",
+  bloomInner: "rgba(146, 152, 162, 0.72)",
+  bloomMid: "rgba(96, 102, 112, 0.44)",
+  vignetteAlpha: 0.44,
+  isLight: false,
+};
+
+function createStudioBackdropTexture(backdrop = DEFAULT_STAGE_BACKDROP) {
+  const cfg = { ...DEFAULT_STAGE_BACKDROP, ...(backdrop || {}) };
   const canvas = document.createElement("canvas");
   canvas.width = 1600;
   canvas.height = 1000;
   const ctx = canvas.getContext("2d");
   const base = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
-  base.addColorStop(0, "#1c1f24");
-  base.addColorStop(0.55, "#34373d");
-  base.addColorStop(1, "#191b20");
+  base.addColorStop(0, cfg.top);
+  base.addColorStop(0.55, cfg.mid);
+  base.addColorStop(1, cfg.bottom);
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  const bloom = ctx.createRadialGradient(720, 525, 45, 720, 525, 690);
-  bloom.addColorStop(0, "rgba(142, 148, 157, .74)");
-  bloom.addColorStop(0.35, "rgba(96, 102, 111, .48)");
-  bloom.addColorStop(1, "rgba(20, 22, 26, 0)");
+  const bloom = ctx.createRadialGradient(740, 490, 45, 740, 490, 720);
+  bloom.addColorStop(0, cfg.bloomInner);
+  bloom.addColorStop(0.38, cfg.bloomMid);
+  bloom.addColorStop(1, "rgba(0, 0, 0, 0)");
   ctx.fillStyle = bloom;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   const vignette = ctx.createRadialGradient(800, 500, 380, 800, 500, 980);
   vignette.addColorStop(0, "rgba(0, 0, 0, 0)");
-  vignette.addColorStop(1, "rgba(0, 0, 0, .43)");
+  vignette.addColorStop(1, `rgba(12, 18, 28, ${cfg.vignetteAlpha})`);
   ctx.fillStyle = vignette;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -63,28 +57,6 @@ function seededNoise(seed) {
     value = (value * 1664525 + 1013904223) % 4294967296;
     return value / 4294967296;
   };
-}
-
-function makeLabelTexture(label, color) {
-  const canvas = document.createElement("canvas");
-  canvas.width = 1024;
-  canvas.height = 768;
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = color;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = "rgba(255,255,255,.1)";
-  for (let i = 0; i < 16; i += 1) {
-    ctx.fillRect(i * 80 - 160, 0, 32, canvas.height);
-  }
-  ctx.fillStyle = "rgba(255,255,255,.82)";
-  ctx.font = "700 84px Arial";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(label, canvas.width / 2, canvas.height / 2);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  return texture;
 }
 
 function getPrintMaterialOptions(settings) {
@@ -110,79 +82,47 @@ function getPrintMaterialOptions(settings) {
   };
 }
 
-function makeContainedTexture(textureInfo, faceAspect, material) {
+function loadFaceMap(material, info, aspect, background, pending, isMask = false) {
   const image = new Image();
-  image.onload = () => {
-    const canvas = document.createElement("canvas");
-    const canvasWidth = 2048;
-    const canvasHeight = Math.max(512, Math.round(canvasWidth / Math.max(faceAspect, 0.1)));
-    canvas.width = canvasWidth;
-    canvas.height = canvasHeight;
-    const context = canvas.getContext("2d");
-    context.fillStyle = "#f2f0e8";
-    context.fillRect(0, 0, canvasWidth, canvasHeight);
-
-    const scale = Math.min(canvasWidth / image.naturalWidth, canvasHeight / image.naturalHeight) * (textureInfo.scale || 1);
-    const drawWidth = image.naturalWidth * scale;
-    const drawHeight = image.naturalHeight * scale;
-    context.save();
-    context.translate(
-      canvasWidth / 2 + (textureInfo.offsetX || 0) * canvasWidth,
-      canvasHeight / 2 - (textureInfo.offsetY || 0) * canvasHeight,
-    );
-    context.rotate(THREE.MathUtils.degToRad(textureInfo.rotation || 0));
-    context.scale(textureInfo.flipX ? -1 : 1, textureInfo.flipY ? -1 : 1);
-    context.drawImage(image, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
-    context.restore();
-
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 16;
-    material.map?.dispose();
-    material.map = texture;
-    material.needsUpdate = true;
-  };
-  image.src = textureInfo.url;
-}
-
-function makeImageMaterial(textureInfo, faceId, settings, faceAspect = 1) {
-  const materialOptions = getPrintMaterialOptions(settings);
-
-  if (!textureInfo?.url) {
-    return new THREE.MeshPhysicalMaterial({
-      ...materialOptions,
-      color: "#e9e7df",
-    });
-  }
-
-  if (textureInfo.fit === "contain") {
-    const material = new THREE.MeshPhysicalMaterial(materialOptions);
-    makeContainedTexture(textureInfo, faceAspect, material);
-    return material;
-  }
-
-  const texture = new THREE.TextureLoader().load(textureInfo.url);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 16;
-  texture.wrapS = THREE.ClampToEdgeWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  applyTextureTransforms(texture, textureInfo);
-
-  return new THREE.MeshPhysicalMaterial({
-    ...materialOptions,
-    map: texture,
+  image.crossOrigin = "anonymous";
+  let disposed = false;
+  material.addEventListener("dispose", () => { disposed = true; });
+  const ready = new Promise((resolve, reject) => {
+    image.onload = () => {
+      if (disposed) { resolve(); return; }
+      try {
+        const edge = Math.min(2048, Math.max(image.naturalWidth, image.naturalHeight));
+        const canvas = renderFaceCanvas(image, info, edge * Math.min(1, aspect), edge / Math.max(1, aspect), background);
+        if (isMask) {
+          const ctx = canvas.getContext("2d");
+          const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          for (let i = 0; i < pixels.data.length; i += 4) {
+            pixels.data[i + 3] = pixels.data[i + 1];
+            pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = 255;
+          }
+          ctx.putImageData(pixels, 0, 0);
+        }
+        const map = new THREE.CanvasTexture(canvas);
+        map.colorSpace = THREE.SRGBColorSpace;
+        map.anisotropy = 8;
+        material.map = map;
+        material.needsUpdate = true;
+        resolve();
+      } catch (error) { reject(error); }
+    };
+    image.onerror = () => reject(new Error(`无法读取贴图 ${info.name || ""}`));
+    image.src = info.url;
   });
+  pending.push(ready);
 }
 
-function applyTextureTransforms(texture, textureInfo) {
-  texture.center.set(0.5, 0.5);
-  texture.rotation = THREE.MathUtils.degToRad(textureInfo.rotation || 0);
-  const flipX = textureInfo.flipX ? -1 : 1;
-  const flipY = textureInfo.flipY ? -1 : 1;
-  const baseScale = textureInfo.fit === "contain" ? 0.82 : 1;
-  const scale = baseScale * (textureInfo.scale || 1);
-  texture.repeat.set(scale * flipX, scale * flipY);
-  texture.offset.set(textureInfo.offsetX || 0, textureInfo.offsetY || 0);
+function makeImageMaterial(info, faceId, settings, aspect, pending) {
+  const opts = getPrintMaterialOptions(settings);
+  const fill = settings.boardFillColor || "#f5efe4";
+  const material = new THREE.MeshPhysicalMaterial({ ...opts, color: info?.url ? opts.color : fill });
+  material.userData.faceId = faceId;
+  if (info?.url) loadFaceMap(material, info, aspect, fill, pending);
+  return material;
 }
 
 function makeFoilRoughnessTexture(type = "gold") {
@@ -221,15 +161,8 @@ function makeFoilRoughnessTexture(type = "gold") {
   return texture.clone();
 }
 
-function makeCraftMaterial(layerInfo, settings, faceAspect) {
+function makeCraftMaterial(layerInfo, settings, faceAspect, pending) {
   if (layerInfo.kind !== "mask") return null;
-  const mask = new THREE.TextureLoader().load(layerInfo.url);
-  mask.colorSpace = THREE.SRGBColorSpace;
-  mask.anisotropy = 16;
-  mask.wrapS = THREE.ClampToEdgeWrapping;
-  mask.wrapT = THREE.ClampToEdgeWrapping;
-  applyTextureTransforms(mask, layerInfo);
-
   const palette = {
     gold: { color: "#e1b64a", emissive: "#4c2600", metalness: 1, roughness: 0.11, opacity: 0.98 },
     roseGold: { color: "#d98a70", emissive: "#531810", metalness: 1, roughness: 0.13, opacity: 0.94 },
@@ -238,7 +171,7 @@ function makeCraftMaterial(layerInfo, settings, faceAspect) {
   };
   const selected = palette[settings.craftType] || palette.gold;
 
-  return new THREE.MeshPhysicalMaterial({
+  const material = new THREE.MeshPhysicalMaterial({
     color: selected.color,
     emissive: selected.emissive,
     emissiveIntensity: settings.craftType === "uv" ? 0.55 : 0.16,
@@ -246,7 +179,6 @@ function makeCraftMaterial(layerInfo, settings, faceAspect) {
     roughness: selected.roughness,
     clearcoat: settings.craftType === "uv" ? 1 : 0.7,
     clearcoatRoughness: settings.craftType === "uv" ? 0.02 : 0.12,
-    alphaMap: mask,
     roughnessMap: settings.craftType === "uv" ? null : makeFoilRoughnessTexture(settings.craftType),
     transparent: true,
     opacity: selected.opacity * (settings.craftIntensity ?? 0.78),
@@ -255,61 +187,35 @@ function makeCraftMaterial(layerInfo, settings, faceAspect) {
     polygonOffset: true,
     polygonOffsetFactor: -2,
   });
+  loadFaceMap(material, layerInfo, faceAspect, "#000", pending, true);
+  return material;
 }
 
 function disposeMaterial(material) {
-  if (material?.map) material.map.dispose();
+  if (material?.map && !material.userData?.sharedMap) material.map.dispose();
   if (material?.alphaMap) material.alphaMap.dispose();
   if (material?.roughnessMap) material.roughnessMap.dispose();
   material?.dispose();
 }
 
 function disposeObjectTree(object) {
+  const seenMaterials = new Set();
+  const seenGeometries = new Set();
   object.traverse((child) => {
-    if (child.isMesh) {
-      if (Array.isArray(child.material)) {
-        child.material.forEach(disposeMaterial);
-      } else {
-        disposeMaterial(child.material);
+    if (child.isMesh || child.isLine || child.isLineSegments) {
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      mats.forEach((mat) => {
+        if (mat && !seenMaterials.has(mat)) {
+          seenMaterials.add(mat);
+          disposeMaterial(mat);
+        }
+      });
+      if (child.geometry && !seenGeometries.has(child.geometry)) {
+        seenGeometries.add(child.geometry);
+        child.geometry.dispose();
       }
-      child.geometry?.dispose();
     }
   });
-}
-
-function makeBoxMesh({ length, height, width, textures, settings, name = "package-box", scale = [1, 1, 1], position = [0, 0, 0] }) {
-  const geometry = new THREE.BoxGeometry(length * scale[0], height * scale[1], width * scale[2], 3, 3, 3);
-  const scaledLength = length * scale[0];
-  const scaledHeight = height * scale[1];
-  const scaledWidth = width * scale[2];
-  const faceAspects = {
-    right: scaledWidth / scaledHeight,
-    left: scaledWidth / scaledHeight,
-    top: scaledLength / scaledWidth,
-    bottom: scaledLength / scaledWidth,
-    front: scaledLength / scaledHeight,
-    back: scaledLength / scaledHeight,
-  };
-  const materials = faceOrder.map((faceId) => makeImageMaterial(textures[faceId], faceId, settings, faceAspects[faceId]));
-  const box = new THREE.Mesh(geometry, materials);
-  box.name = name;
-  box.position.set(...position);
-  box.castShadow = true;
-  box.receiveShadow = true;
-  return box;
-}
-
-function makeTexturePlane({ width, height, textureInfo, faceId, settings, name, position, rotation }) {
-  const plane = new THREE.Mesh(
-    new THREE.PlaneGeometry(width, height),
-    makeImageMaterial(textureInfo, faceId, settings),
-  );
-  plane.name = name;
-  plane.position.set(...position);
-  plane.rotation.set(...rotation);
-  plane.castShadow = true;
-  plane.receiveShadow = true;
-  return plane;
 }
 
 function createGuideLine(points, material, name) {
@@ -322,6 +228,7 @@ function createGuideLine(points, material, name) {
 function createDielineGuides(length, height, width, settings = {}) {
   const group = new THREE.Group();
   group.name = "dieline-guides";
+  group.userData.excludeFromExport = true;
   const edgeMaterial = new THREE.LineBasicMaterial({ color: "#172033", transparent: true, opacity: 0.72 });
   const foldMaterial = new THREE.LineBasicMaterial({ color: "#b7b1a6", transparent: true, opacity: 0.42 });
   const edgeBox = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(length * 1.006, height * 1.006, width * 1.006)), edgeMaterial);
@@ -348,92 +255,46 @@ function createDielineGuides(length, height, width, settings = {}) {
   return group;
 }
 
-function getScaledDimensions(dimensions) {
-  const longest = Math.max(dimensions.length, dimensions.width, dimensions.height);
-  return {
-    length: (dimensions.length / longest) * 4.2,
-    width: (dimensions.width / longest) * 4.2,
-    height: (dimensions.height / longest) * 4.2,
-  };
+const contactShadowTextureCache = { texture: null };
+
+function getContactShadowTexture() {
+  if (contactShadowTextureCache.texture) return contactShadowTextureCache.texture;
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  // Rounded-rectangle core blurred outward: dense right under the box, feathering to zero.
+  ctx.filter = "blur(18px)";
+  ctx.fillStyle = "rgba(0,0,0,1)";
+  const inset = 52;
+  ctx.beginPath();
+  ctx.roundRect(inset, inset, size - inset * 2, size - inset * 2, 22);
+  ctx.fill();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  contactShadowTextureCache.texture = texture;
+  return texture;
 }
 
-function createPackageModel({ boxType, dimensions, textures, craftLayers, settings }) {
-  const { length, width, height } = getScaledDimensions(dimensions);
-  const group = new THREE.Group();
-  group.name = "package-model";
-  group.rotation.y = -0.42;
-  group.rotation.x = -0.08;
-
-  const box = makeBoxMesh({ length, height, width, textures, settings });
-  group.add(box);
-
-  if (settings.showGuides) {
-    group.add(createDielineGuides(length, height, width, settings));
-  }
-
-  if (boxType === "lidBox") {
-    const lid = makeBoxMesh({
-      length,
-      height,
-      width,
-      textures,
-      settings,
-      name: "lid-box-cover",
-      scale: [1.06, 0.24, 1.06],
-      position: [0, height * 0.56, 0],
-    });
-    group.add(lid);
-  }
-
-  if (boxType === "mailerBox") {
-    const flap = makeTexturePlane({
-      width: length * 0.94,
-      height: width * 0.58,
-      textureInfo: textures.top,
-      faceId: "top",
-      settings,
-      name: "mailer-open-flap",
-      position: [0, height * 0.56, -width * 0.46],
-      rotation: [THREE.MathUtils.degToRad(-58), 0, 0],
-    });
-    group.add(flap);
-  }
-
-  if (boxType === "paperBag") {
-    const handleMaterial = new THREE.MeshStandardMaterial({ color: "#f3efe7", roughness: 0.72, metalness: 0 });
-    const handleGeometry = new THREE.TorusGeometry(length * 0.16, 0.018, 10, 32, Math.PI);
-    const frontHandle = new THREE.Mesh(handleGeometry, handleMaterial);
-    frontHandle.name = "paper-bag-front-handle";
-    frontHandle.position.set(0, height * 0.58, width * 0.52);
-    frontHandle.rotation.set(0, 0, Math.PI);
-    group.add(frontHandle);
-    const backHandle = frontHandle.clone();
-    backHandle.name = "paper-bag-back-handle";
-    backHandle.position.z = -width * 0.52;
-    group.add(backHandle);
-  }
-
-  const craftGroup = new THREE.Group();
-  craftGroup.name = "craft-overlays";
-  faceOrder.forEach((faceId) => {
-    const layerInfo = craftLayers?.[faceId];
-    if (!layerInfo?.url) return;
-    const spec = overlayFaceSpecs[faceId];
-    const [planeWidth, planeHeight] = spec.size(length, height, width);
-    const overlayGeometry = new THREE.PlaneGeometry(planeWidth, planeHeight);
-    if (!textures?.[faceId]?.url || layerInfo.kind !== "mask") return;
-    const overlayMaterial = makeCraftMaterial(layerInfo, settings, planeWidth / planeHeight);
-    if (!overlayMaterial) return;
-    const mesh = new THREE.Mesh(overlayGeometry, overlayMaterial);
-    mesh.name = `${faceId}-craft-overlay`;
-    mesh.position.set(...spec.position(length, height, width));
-    mesh.rotation.set(...spec.rotation);
-    mesh.renderOrder = 5;
-    craftGroup.add(mesh);
+function createContactShadow(length, width, strength) {
+  const material = new THREE.MeshBasicMaterial({
+    map: getContactShadowTexture(),
+    color: "#000000",
+    transparent: true,
+    opacity: THREE.MathUtils.clamp(0.25 + strength * 0.55, 0, 0.85),
+    depthWrite: false,
   });
-  group.add(craftGroup);
-
-  return group;
+  material.userData.sharedMap = true;
+  // The opaque core (inset 52/256) is sized to the footprint; the feather extends beyond it.
+  const spread = 256 / (256 - 52 * 2);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(length * spread, width * spread), material);
+  mesh.name = "contact-shadow";
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = 0.001;
+  mesh.renderOrder = -1;
+  mesh.userData.excludeFromExport = true;
+  return mesh;
 }
 
 function downloadBlob(blob, filename) {
@@ -445,12 +306,29 @@ function downloadBlob(blob, filename) {
   URL.revokeObjectURL(url);
 }
 
-export function BoxPreview({ boxType, dimensions, textures, craftLayers, settings, transparentPreview, onReady }) {
+export function BoxPreview({
+  boxType,
+  dielineTemplate,
+  boardThickness = 1.5,
+  dimensions,
+  textures,
+  craftLayers,
+  settings,
+  openAmount = 0,
+  stageBackdrop,
+  transparentPreview,
+  onReady,
+  onSelectFace,
+}) {
   const hostRef = useRef(null);
   const sceneRef = useRef(null);
   const activeModelRef = useRef(null);
   const pendingModelRef = useRef(null);
-  const modelSwapTimerRef = useRef(null);
+  const modelReadyRef = useRef(null);
+  const selectFaceRef = useRef(onSelectFace);
+  selectFaceRef.current = onSelectFace;
+  const openAmountRef = useRef(openAmount);
+  openAmountRef.current = openAmount;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -468,11 +346,13 @@ export function BoxPreview({ boxType, dimensions, textures, craftLayers, setting
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const backdropTexture = createStudioBackdropTexture();
-    scene.background = backdropTexture;
+    const backdropTexture = createStudioBackdropTexture(stageBackdrop);
+    scene.background = transparentPreview ? null : backdropTexture;
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = environment;
+    const room = new RoomEnvironment();
+    const environment = pmremGenerator.fromScene(room, 0.04);
+    room.dispose();
+    scene.environment = environment.texture;
 
     const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
     camera.position.set(4.4, 3.1, 5.2);
@@ -481,6 +361,9 @@ export function BoxPreview({ boxType, dimensions, textures, craftLayers, setting
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.target.set(0, 0.18, 0);
+    // Keep the orbit camera above the ground so users can never look up through the floor.
+    controls.maxPolarAngle = Math.PI / 2 - 0.04;
+    const focus = new THREE.Sphere(new THREE.Vector3(0, 0.18, 0), 2.6);
 
     const ambient = new THREE.HemisphereLight("#f4f4f1", "#20242a", 0.86);
     scene.add(ambient);
@@ -489,7 +372,20 @@ export function BoxPreview({ boxType, dimensions, textures, craftLayers, setting
     keyLight.position.set(4, 7, 5);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
+    // Models are normalised to a 4.2-unit longest edge, so a fixed frustum that covers the
+    // tallest box plus its cast shadow avoids clipping without wasting shadow-map texels.
+    keyLight.shadow.camera.left = -7.5;
+    keyLight.shadow.camera.right = 7.5;
+    keyLight.shadow.camera.top = 7.5;
+    keyLight.shadow.camera.bottom = -7.5;
+    keyLight.shadow.camera.near = 0.5;
+    keyLight.shadow.camera.far = 30;
+    keyLight.shadow.bias = -0.0004;
+    keyLight.shadow.normalBias = 0.025;
+    keyLight.shadow.camera.updateProjectionMatrix();
+    keyLight.target.position.set(0, 0, 0);
     scene.add(keyLight);
+    scene.add(keyLight.target);
 
     const fillLight = new THREE.DirectionalLight("#bec5cc", 0.42);
     fillLight.position.set(-5, 3, -2);
@@ -500,76 +396,134 @@ export function BoxPreview({ boxType, dimensions, textures, craftLayers, setting
         new THREE.ShadowMaterial({ color: "#020304", opacity: settings.shadow }),
     );
     floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.72;
+    // The box bottom is anchored at y = 0; the floor sits a hair below to avoid z-fighting.
+    floor.position.y = -0.002;
     floor.receiveShadow = true;
     scene.add(floor);
 
+    function fitDistance(aspect = camera.aspect) {
+      const vfov = THREE.MathUtils.degToRad(camera.fov);
+      const hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
+      return focus.radius / Math.sin(Math.min(vfov, hfov) / 2) * 1.06;
+    }
+
+    function framePose(model, reset = false) {
+      const body = model.getObjectByName("package-body");
+      model.updateMatrixWorld(true);
+      const bounds = new THREE.Box3();
+      const box = new THREE.Box3();
+      body.traverseVisible((child) => {
+        if (!child.isMesh) return;
+        if (!child.geometry.boundingBox) child.geometry.computeBoundingBox();
+        bounds.union(box.copy(child.geometry.boundingBox).applyMatrix4(child.matrixWorld));
+      });
+      if (bounds.isEmpty()) return;
+      const oldCenter = focus.center.clone();
+      const previousFit = fitDistance();
+      bounds.getBoundingSphere(focus);
+      const direction = camera.position.clone().sub(controls.target);
+      const distance = reset ? fitDistance() : direction.length() * fitDistance() / previousFit;
+      if (reset) controls.target.copy(focus.center);
+      else controls.target.add(focus.center).sub(oldCenter);
+      camera.position.copy(controls.target).addScaledVector(direction.normalize(), distance);
+      controls.minDistance = Math.max(0.1, focus.radius * 0.3);
+      controls.maxDistance = Math.max(focus.radius * 16, fitDistance() * 3);
+      camera.far = Math.max(100, controls.maxDistance + focus.radius * 2);
+      camera.updateProjectionMatrix();
+      controls.update();
+    }
+
+    let animationFrame = 0;
+    function invalidate() {
+      if (animationFrame) return;
+      animationFrame = requestAnimationFrame(() => {
+        animationFrame = 0;
+        controls.update();
+        renderer.render(scene, camera);
+      });
+    }
+    controls.addEventListener("change", invalidate);
     const resize = () => {
       const rect = host.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) return;
+      const previousFit = fitDistance();
       renderer.setSize(rect.width, rect.height, false);
-      camera.aspect = rect.width / Math.max(1, rect.height);
+      camera.aspect = rect.width / rect.height;
+      camera.position.sub(controls.target).multiplyScalar(fitDistance() / previousFit).add(controls.target);
       camera.updateProjectionMatrix();
+      invalidate();
     };
     resize();
-
     const observer = new ResizeObserver(resize);
     observer.observe(host);
 
+    function positionPreset(targetCamera, viewId) {
+      const views = { hero: [4.4, 2.92, 5.2], front: [0, 0.02, 1], back: [0, 0.02, -1], top: [0, 1, 0.0001] };
+      const dir = new THREE.Vector3(...(views[viewId] || views.hero)).normalize();
+      const model = activeModelRef.current;
+      if (model && viewId !== "hero") dir.applyQuaternion(model.quaternion);
+      targetCamera.position.copy(focus.center).addScaledVector(dir, fitDistance(targetCamera.aspect));
+      targetCamera.lookAt(focus.center);
+    }
+
     const setCameraView = (viewId = "hero") => {
-      const distance = 6.2;
-      const views = {
-        hero: [4.4, 3.1, 5.2],
-        front: [0, 1.2, distance],
-        back: [0, 1.2, -distance],
-        top: [0.2, distance, 0.2],
-      };
-      camera.position.set(...(views[viewId] || views.hero));
-      controls.target.set(0, 0.18, 0);
+      positionPreset(camera, viewId);
+      controls.target.copy(focus.center);
       controls.update();
     };
 
-    const capturePng = (options = {}) => {
-      const size = options?.width ? options : options?.size;
-      const background = options?.background || "studio";
-      const originalSize = new THREE.Vector2();
-      renderer.getSize(originalSize);
-      const originalPixelRatio = renderer.getPixelRatio();
-      const originalBackground = scene.background;
-      const originalFloorVisible = floor.visible;
-      const originalClearAlpha = renderer.getClearAlpha();
-      if (options.view) {
-        setCameraView(options.view);
+    async function readyModel() {
+      let ready;
+      do {
+        ready = modelReadyRef.current;
+        if (!ready) throw new Error("3D 预览尚未就绪");
+        await ready;
+      } while (ready !== modelReadyRef.current);
+      if (!activeModelRef.current) throw new Error("3D 模型尚未就绪");
+      return activeModelRef.current;
+    }
+
+    const capturePng = async (options = {}) => {
+      const model = await readyModel();
+      const size = options.width ? options : options.size;
+      const transparent = options.background === "transparent";
+      const originalSize = renderer.getSize(new THREE.Vector2());
+      const pixelRatio = renderer.getPixelRatio();
+      const background = scene.background;
+      const floorVisible = floor.visible;
+      const contact = model.getObjectByName("contact-shadow");
+      const contactVisible = contact?.visible;
+      const outputCamera = camera.clone();
+      try {
+        if (size?.width && size?.height) {
+          renderer.setPixelRatio(1);
+          renderer.setSize(size.width, size.height, false);
+          outputCamera.aspect = size.width / size.height;
+          outputCamera.position.sub(controls.target).multiplyScalar(fitDistance(outputCamera.aspect) / fitDistance()).add(controls.target);
+          outputCamera.updateProjectionMatrix();
+        }
+        if (options.view) positionPreset(outputCamera, options.view);
+        scene.background = transparent ? null : sceneRef.current.backdropTexture;
+        floor.visible = !transparent;
+        if (contact) contact.visible = !transparent;
+        renderer.render(scene, outputCamera);
+        const prefix = transparent ? "packaging-render-transparent" : "packaging-render";
+        const view = options.view ? `-${options.view}` : "";
+        const pixels = size?.width ? `-${size.width}x${size.height}` : "";
+        return {
+          dataUrl: renderer.domElement.toDataURL("image/png"),
+          filename: options.filename || `${prefix}${view}${pixels}.png`,
+        };
+      } finally {
+        scene.background = background;
+        floor.visible = floorVisible;
+        if (contact) contact.visible = contactVisible;
+        if (size?.width && size?.height) {
+          renderer.setPixelRatio(pixelRatio);
+          renderer.setSize(originalSize.x, originalSize.y, false);
+        }
+        renderer.render(scene, camera);
       }
-      if (background === "transparent") {
-        scene.background = null;
-        floor.visible = false;
-        renderer.setClearAlpha(0);
-      }
-      if (size?.width && size?.height) {
-        renderer.setPixelRatio(1);
-        renderer.setSize(size.width, size.height, false);
-        camera.aspect = size.width / size.height;
-        camera.updateProjectionMatrix();
-      }
-      renderer.render(scene, camera);
-      const namePrefix = background === "transparent" ? "packaging-render-transparent" : "packaging-render";
-      const viewSuffix = options.view ? `-${options.view}` : "";
-      const filename = options.filename || (size?.width
-        ? `${namePrefix}${viewSuffix}-${size.width}x${size.height}.png`
-        : `${namePrefix}${viewSuffix}.png`);
-      const dataUrl = renderer.domElement.toDataURL("image/png");
-      if (background === "transparent") {
-        scene.background = originalBackground;
-        floor.visible = originalFloorVisible;
-        renderer.setClearAlpha(originalClearAlpha);
-      }
-      if (size?.width && size?.height) {
-        renderer.setPixelRatio(originalPixelRatio);
-        renderer.setSize(originalSize.x, originalSize.y, false);
-        camera.aspect = originalSize.x / Math.max(1, originalSize.y);
-        camera.updateProjectionMatrix();
-      }
-      return { dataUrl, filename };
     };
 
     const downloadDataUrl = (dataUrl, filename) => {
@@ -582,28 +536,48 @@ export function BoxPreview({ boxType, dimensions, textures, craftLayers, setting
       link.remove();
     };
 
-    const captureGlb = () => {
-      const model = scene.getObjectByName("package-model");
-      if (!model) return Promise.resolve(null);
-      const exporter = new GLTFExporter();
-      return new Promise((resolve) => {
-        exporter.parse(
-          model,
-          (result) => {
-            const blob = result instanceof ArrayBuffer
-              ? new Blob([result], { type: "model/gltf-binary" })
-              : new Blob([JSON.stringify(result, null, 2)], { type: "model/gltf+json" });
-            const filename = result instanceof ArrayBuffer ? "packaging-model.glb" : "packaging-model.gltf";
-            resolve({ blob, filename });
-          },
-          (error) => {
-            console.error("GLB export failed", error);
-            resolve({ error: error.message });
-          },
-          { binary: true },
-        );
+    const captureGlb = async () => {
+      const model = (await readyModel()).clone(true);
+      model.traverse((child) => {
+        if (child.userData.excludeFromExport) child.visible = false;
       });
+      const data = await new GLTFExporter().parseAsync(model, { binary: true, onlyVisible: true });
+      return { blob: new Blob([data], { type: "model/gltf-binary" }), filename: "packaging-model.glb" };
     };
+
+    const canvas = renderer.domElement;
+    const raycaster = new THREE.Raycaster();
+    let press = null;
+    function pointerDown(event) {
+      if (!event.isPrimary || event.button !== 0) { press = null; return; }
+      press = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    }
+    function pointerMove(event) {
+      if (press?.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) press = null;
+    }
+    function clearPress() { press = null; }
+    function pointerUp(event) {
+      pointerMove(event);
+      if (press?.id !== event.pointerId) return;
+      press = null;
+      const body = activeModelRef.current?.getObjectByName("package-body");
+      if (!body) return;
+      const rect = canvas.getBoundingClientRect();
+      raycaster.setFromCamera({
+        x: (event.clientX - rect.left) / rect.width * 2 - 1,
+        y: 1 - (event.clientY - rect.top) / rect.height * 2,
+      }, camera);
+      const hit = raycaster.intersectObject(body).find(({ object }) => object.isMesh && object.visible);
+      for (let node = hit?.object; node && node !== body; node = node.parent) {
+        const materials = Array.isArray(node.material) ? node.material : [node.material];
+        const id = materials.find((mat) => mat?.userData.faceId)?.userData.faceId;
+        if (id) { selectFaceRef.current?.(id); break; }
+      }
+    }
+    canvas.addEventListener("pointerdown", pointerDown);
+    canvas.addEventListener("pointermove", pointerMove);
+    canvas.addEventListener("pointerup", pointerUp);
+    canvas.addEventListener("pointercancel", clearPress);
 
     const api = {
       resetView: () => {
@@ -611,22 +585,21 @@ export function BoxPreview({ boxType, dimensions, textures, craftLayers, setting
       },
       setView: setCameraView,
       capturePng: (options = {}) => capturePng(options),
-      exportPng: (options = {}) => {
-        const result = capturePng(options);
+      exportPng: async (options = {}) => {
+        const result = await capturePng(options);
         if (options.download !== false) {
           downloadDataUrl(result.dataUrl, result.filename);
         }
         return result;
       },
-      exportMultiViewPng: (options = {}) => {
+      exportMultiViewPng: async (options = {}) => {
         const views = options.views?.length ? options.views : [{ id: "hero" }, { id: "front" }, { id: "top" }, { id: "back" }];
         let size = 0;
-        views.forEach((view) => {
-          const result = capturePng({ ...options, view: view.id });
+        for (const view of views) {
+          const result = await capturePng({ ...options, view: view.id });
           size += Math.max(0, Math.floor((result.dataUrl.length - result.dataUrl.indexOf(",") - 1) * 0.75));
           downloadDataUrl(result.dataUrl, result.filename);
-        });
-        setCameraView("hero");
+        }
         return { count: views.length, filename: `${views.length} 张多视角 PNG`, size };
       },
       captureGlb,
@@ -639,21 +612,30 @@ export function BoxPreview({ boxType, dimensions, textures, craftLayers, setting
     };
     onReady(api);
 
-    let animationFrame = 0;
-    const tick = () => {
-      controls.update();
-      renderer.render(scene, camera);
-      animationFrame = requestAnimationFrame(tick);
-    };
-    tick();
+    invalidate();
 
-    sceneRef.current = { scene, floor, renderer, backdropTexture };
+    sceneRef.current = {
+      scene,
+      floor,
+      renderer,
+      backdropTexture,
+      keyLight,
+      framePose,
+      invalidate,
+      lastFitKey: "",
+      isLightBackdrop: Boolean(stageBackdrop?.isLight),
+    };
 
     return () => {
       cancelAnimationFrame(animationFrame);
       observer.disconnect();
+      controls.removeEventListener("change", invalidate);
       controls.dispose();
-      window.clearTimeout(modelSwapTimerRef.current);
+      canvas.removeEventListener("pointerdown", pointerDown);
+      canvas.removeEventListener("pointermove", pointerMove);
+      canvas.removeEventListener("pointerup", pointerUp);
+      canvas.removeEventListener("pointercancel", clearPress);
+      modelReadyRef.current = null;
       [activeModelRef.current, pendingModelRef.current].filter(Boolean).forEach((model) => {
         disposeObjectTree(model);
         scene.remove(model);
@@ -661,8 +643,11 @@ export function BoxPreview({ boxType, dimensions, textures, craftLayers, setting
       activeModelRef.current = null;
       pendingModelRef.current = null;
       environment.dispose();
-      backdropTexture.dispose();
+      sceneRef.current?.backdropTexture?.dispose();
       pmremGenerator.dispose();
+      floor.geometry.dispose();
+      floor.material.dispose();
+      keyLight.shadow.dispose();
       renderer.dispose();
       host.removeChild(renderer.domElement);
       onReady(null);
@@ -673,48 +658,113 @@ export function BoxPreview({ boxType, dimensions, textures, craftLayers, setting
     const refs = sceneRef.current;
     if (!refs) return undefined;
     const { scene } = refs;
-    window.clearTimeout(modelSwapTimerRef.current);
+    const pending = [];
     const oldPending = pendingModelRef.current;
     if (oldPending) {
       disposeObjectTree(oldPending);
       scene.remove(oldPending);
     }
-    const model = createPackageModel({ boxType, dimensions, textures, craftLayers, settings });
+    const model = buildArticulatedPackageModel({
+      templateId: dielineTemplate,
+      boxType,
+      dimensions,
+      boardThickness,
+      textures,
+      craftLayers,
+      settings,
+      makeImageMaterial: (...args) => makeImageMaterial(...args, pending),
+      makeCraftMaterial: (...args) => makeCraftMaterial(...args, pending),
+      createDielineGuides,
+      createContactShadow,
+    });
+    model.userData?.applyOpenAmount?.(openAmountRef.current);
     model.name = "package-model-pending";
     model.visible = false;
     scene.add(model);
     pendingModelRef.current = model;
-    modelSwapTimerRef.current = window.setTimeout(() => {
+    const ready = Promise.allSettled(pending).then((results) => {
       if (pendingModelRef.current !== model) return;
       const previous = activeModelRef.current;
+      model.userData?.applyOpenAmount?.(openAmountRef.current);
       model.visible = true;
       model.name = "package-model";
       activeModelRef.current = model;
       pendingModelRef.current = null;
+      const fitKey = model.userData?.fitKey || "";
+      if (fitKey !== refs.lastFitKey) {
+        refs.lastFitKey = fitKey;
+        refs.framePose(model, true);
+      }
+      const contact = model.getObjectByName("contact-shadow");
+      if (contact?.material) {
+        const isLight = Boolean(refs.isLightBackdrop);
+        contact.material.opacity = THREE.MathUtils.clamp(
+          (isLight ? 0.16 : 0.25) + (settings.shadow ?? 0.62) * (isLight ? 0.36 : 0.55),
+          0,
+          isLight ? 0.52 : 0.85,
+        );
+      }
       if (previous) {
         disposeObjectTree(previous);
         scene.remove(previous);
       }
-    }, activeModelRef.current ? 160 : 0);
-  }, [boxType, dimensions, textures, craftLayers, settings.paper, settings.finish, settings.craftType, settings.craftIntensity, settings.showGuides, settings.bleedMm, settings.safeMm]);
+      refs.invalidate();
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed) throw failed.reason;
+    });
+    modelReadyRef.current = ready;
+    ready.catch((error) => console.warn("贴图加载失败", error));
+  }, [boxType, dielineTemplate, boardThickness, dimensions, textures, craftLayers, settings.boardFillColor, settings.paper, settings.finish, settings.craftType, settings.craftIntensity, settings.showGuides, settings.bleedMm, settings.safeMm]);
+
+  // 60fps direct hinge articulation — zero geometry rebuild while dragging the open/close bar!
+  useEffect(() => {
+    const model = activeModelRef.current;
+    if (model) {
+      model.userData.applyOpenAmount(openAmount);
+      sceneRef.current.framePose(model);
+      sceneRef.current.invalidate();
+    }
+    pendingModelRef.current?.userData?.applyOpenAmount?.(openAmount);
+  }, [openAmount]);
 
   useEffect(() => {
     const refs = sceneRef.current;
     if (!refs?.floor?.material) return;
-    refs.floor.material.opacity = settings.shadow;
-  }, [settings.shadow]);
+    const isLightBackdrop = Boolean(stageBackdrop?.isLight);
+    refs.isLightBackdrop = isLightBackdrop;
+    refs.floor.material.opacity = isLightBackdrop
+      ? THREE.MathUtils.clamp((settings.shadow ?? 0.62) * 0.45, 0, 0.55)
+      : settings.shadow;
+    const contact = activeModelRef.current?.getObjectByName("contact-shadow");
+    if (contact?.material) {
+      contact.material.opacity = THREE.MathUtils.clamp(
+        (isLightBackdrop ? 0.16 : 0.25) + (settings.shadow ?? 0.62) * (isLightBackdrop ? 0.36 : 0.55),
+        0,
+        isLightBackdrop ? 0.52 : 0.85,
+      );
+    }
+    refs.invalidate();
+  }, [settings.shadow, stageBackdrop?.isLight]);
 
   useEffect(() => {
     const refs = sceneRef.current;
     if (!refs?.renderer) return;
     refs.renderer.toneMappingExposure = THREE.MathUtils.clamp(settings.exposure ?? 0.78, 0.35, 1.2);
+    refs.invalidate();
   }, [settings.exposure]);
 
   useEffect(() => {
     const refs = sceneRef.current;
     if (!refs?.scene) return;
-    refs.scene.background = transparentPreview ? null : refs.backdropTexture;
-  }, [transparentPreview]);
+    const nextBackdrop = createStudioBackdropTexture(stageBackdrop);
+    const prevBackdrop = refs.backdropTexture;
+    refs.backdropTexture = nextBackdrop;
+    refs.scene.background = transparentPreview ? null : nextBackdrop;
+    if (prevBackdrop && prevBackdrop !== nextBackdrop) {
+      prevBackdrop.dispose();
+    }
+    refs.invalidate();
+  }, [stageBackdrop, transparentPreview]);
 
   return <div className={`preview-host ${transparentPreview ? "transparent-preview" : ""}`} ref={hostRef} />;
 }

@@ -9,21 +9,24 @@ function readSessionState(id, fallback) {
   }
 }
 
-export function InspectorSection({ id, title, summary, defaultOpen = true, children }) {
+export function InspectorSection(props) {
+  return <Section key={props.id} {...props} />;
+}
+
+function Section({ id, title, summary, defaultOpen = true, children }) {
   const generatedId = useId();
   const contentId = `${id || generatedId}-content`.replace(/[^a-zA-Z0-9_-]/g, "-");
-  const [open, setOpen] = useState(() => readSessionState(id, defaultOpen));
+  const [open, setOpen] = useState(() => id ? readSessionState(id, defaultOpen) : defaultOpen);
 
   function toggle() {
-    setOpen((current) => {
-      const next = !current;
+    setOpen(!open);
+    if (id) {
       try {
-        sessionStorage.setItem(`inspector-section:${id}`, next ? "open" : "closed");
+        sessionStorage.setItem(`inspector-section:${id}`, open ? "closed" : "open");
       } catch {
         // Session persistence is optional in restricted browser contexts.
       }
-      return next;
-    });
+    }
   }
 
   return (
@@ -35,11 +38,15 @@ export function InspectorSection({ id, title, summary, defaultOpen = true, child
         aria-controls={contentId}
         onClick={toggle}
       >
-        <span>
+        <span className="inspector-section-meta">
           <strong>{title}</strong>
           {summary && <small>{summary}</small>}
         </span>
-        <i aria-hidden="true">⌄</i>
+        <span className="inspector-section-chevron" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+            <path d="M3.5 5.25L7 8.75L10.5 5.25" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>
       </button>
       {open && <div className="inspector-section-content" id={contentId}>{children}</div>}
     </section>

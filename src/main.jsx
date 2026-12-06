@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { BoxInspector } from "./components/BoxInspector.jsx";
 import { CraftMaskEditor } from "./components/CraftMaskEditor.jsx";
@@ -6,6 +7,8 @@ import { AiInspector } from "./components/AiInspector.jsx";
 import { FaceGrid as FaceGridPanel } from "./components/FaceGrid.jsx";
 import { ExportInspector } from "./components/ExportInspector.jsx";
 import { HelpModal } from "./components/HelpModal.jsx";
+import { SheetAlignDialog } from "./components/SheetAlignDialog.jsx";
+import { decodeSheetFile, splitSheetToFaces } from "./utils/sheet-import.js";
 import { ProjectInspector } from "./components/ProjectInspector.jsx";
 import { ProjectLibraryView } from "./components/ProjectLibraryView.jsx";
 import { VersionHistoryView } from "./components/VersionHistoryView.jsx";
@@ -18,6 +21,9 @@ import { WorkflowRail } from "./components/WorkflowRail.jsx";
 import { deriveWorkflowStatuses } from "./domain/workflow-status.js";
 import { runExportPreflight } from "./domain/export-preflight.js";
 import { applyDimensionPreset, evaluatePrintPreflight, updateDimensionWithRatio } from "./domain/print-preflight.js";
+import { computeDimensionTriple, defaultTemplateForBoxType, getDielineTemplate } from "./domain/dieline-engine.js";
+import { applyThemeToDocument, getThemeById, readSavedThemeId } from "./domain/themes.js";
+import { decodeImageFile } from "./utils/image-decoder.js";
 import { AI_TASK_STORAGE_KEY, restoreAiTaskHistory } from "./domain/ai-task-history.js";
 import { useProjectHistory } from "./hooks/useProjectHistory.js";
 import { usePanelLayout } from "./hooks/usePanelLayout.js";
@@ -44,6 +50,15 @@ import "./project-toolbar.css";
 import "./help-modal.css";
 import "./workflow-hardening.css";
 import "./project-library.css";
+import "./themes.css";
+
+const defaultDielineOptions = {
+  includeArtwork: true, includeFlaps: true, includeGuides: true,
+  includeDimensions: true, includeCraftOverlay: false,
+};
+
+const initialThemeId = readSavedThemeId();
+applyThemeToDocument(initialThemeId);
 
 const assetPath = (filePath) => `${import.meta.env.BASE_URL}${filePath}`.replace(/\/{2,}/g, "/");
 
@@ -105,7 +120,34 @@ function App() {
   const [recoveryRecord, setRecoveryRecord] = useState(null);
   const [exportBusy, setExportBusy] = useState("");
   const [exportReceipt, setExportReceipt] = useState(null);
+  const [isMaximized, setIsMaximized] = useState(false);
+  const [themeId, setThemeId] = useState(initialThemeId);
+  const [stageView, setStageView] = useState("3d");
+  const [boxOpenAmount, setBoxOpenAmount] = useState(0);
+  const boxOpenAnimRef = useRef(0);
+  const boxOpenValueRef = useRef(0);
+  boxOpenValueRef.current = boxOpenAmount;
+  const [dielineTemplate, setDielineTemplate] = useState("tuck-straight");
+  const [dimMode, setDimMode] = useState("mfg");
+  const [boardThickness, setBoardThickness] = useState(0.4);
+  const [boardFillColor, setBoardFillColor] = useState("#f5efe4");
+  const [sheetArtworkUrl, setSheetArtworkUrl] = useState("");
+  const [sheetArtworkSignature, setSheetArtworkSignature] = useState("");
+  const [sheetImport, setSheetImport] = useState(null);
+  const [sheetImportBusy, setSheetImportBusy] = useState(false);
+  const [dielineOptions, setDielineOptions] = useState(defaultDielineOptions);
+  const projectStructure = useMemo(() => ({
+    dielineTemplate, dimMode, boardThickness, boardFillColor, sheetArtworkUrl, sheetArtworkSignature, dielineOptions,
+  }), [dielineTemplate, dimMode, boardThickness, boardFillColor, sheetArtworkUrl, sheetArtworkSignature, dielineOptions]);
+  const stageSettings = useMemo(() => ({ ...renderSettings, ...printSettings, boardFillColor }), [renderSettings, printSettings, boardFillColor]);
+  const sheetLayoutParams = useMemo(() => ({
+    boxType, templateId: dielineTemplate, dimensions, dimMode, boardThickness,
+    bleedMm: printSettings.bleedMm, safeMm: printSettings.safeMm, includeFlaps: dielineOptions.includeFlaps,
+  }), [boxType, dielineTemplate, dimensions, dimMode, boardThickness, printSettings.bleedMm, printSettings.safeMm, dielineOptions.includeFlaps]);
+  const saveShortcutRef = useRef(null);
+  const saveAndCloseRef = useRef(null);
   const desktopApi = window.packagingStudioDesktop || null;
+  const currentTheme = useMemo(() => getThemeById(themeId), [themeId]);
   const projectHistory = useProjectHistory({ capture: captureHistorySnapshot, restore: restoreHistorySnapshot, limit: 30 });
   const panelLayout = usePanelLayout();
 
@@ -121,7 +163,9 @@ function App() {
     isDirty,
   }), [dimensions, textures, craftLayers, aiPrompt, assistantResult, aiResult, isDirty]);
   const exportPreflight = useMemo(() => runExportPreflight({ dimensions, textures, craftLayers, isDirty, aiResult }), [dimensions, textures, craftLayers, isDirty, aiResult]);
-  const printResult = useMemo(() => evaluatePrintPreflight({ dimensions, textures, ...printSettings }), [dimensions, textures, printSettings]);
+  const printResult = useMemo(() => evaluatePrintPreflight({
+    dimensions: computeDimensionTriple(sheetLayoutParams).mfg, textures, ...printSettings,
+  }), [sheetLayoutParams, textures, printSettings]);
   const selectedBoxType = boxTypes.find((type) => type.id === boxType) || boxTypes[0];
   const selectedFace = faces.find((face) => face.id === selectedFaceId) || faces[1];
   const selectedLayer = activeLayerMode === "craft" ? craftLayers[selectedFaceId] : textures[selectedFaceId];
@@ -139,7 +183,7 @@ function App() {
     : "当前画布";
 
   const projectController = useProjectController({
-    desktopApi, previewApi, pngExportOptions, assetPath, projectHistory, confirmDiscardUnsaved, pushToast,
+    projectStructure, applyProjectStructure, desktopApi, previewApi, pngExportOptions, assetPath, projectHistory, confirmDiscardUnsaved, pushToast,
     projectName, setProjectName, boxType, setBoxType, dimensions, setDimensions, textures, setTextures,
     craftLayers, setCraftLayers, projects, setProjects, activeProjectId, setActiveProjectId,
     renderSettings, setRenderSettings, printSettings, setPrintSettings, exportSize, setExportSize,
@@ -158,7 +202,7 @@ function App() {
     desktopApi,
     previewApi,
     pngExportOptions,
-    createProjectSnapshot,
+    beginProjectSave: projectController.beginProjectSave,
     loadProject,
     setProjects,
     activeProjectId,
@@ -179,15 +223,20 @@ function App() {
     saveCurrent: projectLibrary.saveCurrent,
   });
 
+  saveShortcutRef.current = handleSaveProject;
+
   const exportController = useExportController({
     desktopApi, previewApi, createProjectSnapshot, exportPixels, exportBackground, exportSizeLabel,
     pngExportOptions, exportPreflight, exportBusy, setExportBusy, setExportReceipt, setExportMenuOpen,
-    setDesktopMessage, setLastOutputFolder, setActiveStep, selectedBoxType, loadedCount, craftCount,
+    setDesktopMessage, setLastOutputFolder, setActiveStep, selectedBoxType, boxType,
+    dielineTemplate, dimMode, boardThickness, boardFillColor, sheetArtworkUrl, sheetArtworkSignature, textures,
+    craftLayers, renderSettings, dielineOptions, loadedCount, craftCount,
     dimensions, printSettings, projectName,
   });
   const {
     rememberDownloadsFolder, exportSinglePng, exportMultiViewPng, exportGlb, exportDeliveryZip,
-    exportAiPromptPack, exportDielineSvg, runExportAction,
+    exportAiPromptPack, exportDielineSvg, exportDielinePdf, exportDielinePng, exportDielineDxf,
+    runExportAction,
   } = exportController;
 
   const aiController = useAiController({
@@ -204,12 +253,59 @@ function App() {
   } = aiController;
 
   useEffect(() => {
+    applyThemeToDocument(themeId);
+  }, [themeId]);
+
+  useEffect(() => () => {
+    if (boxOpenAnimRef.current) cancelAnimationFrame(boxOpenAnimRef.current);
+  }, []);
+
+  function setBoxOpenDirect(nextAmount) {
+    if (boxOpenAnimRef.current) {
+      cancelAnimationFrame(boxOpenAnimRef.current);
+      boxOpenAnimRef.current = 0;
+    }
+    setBoxOpenAmount(Math.max(0, Math.min(1, Number(nextAmount) || 0)));
+  }
+
+  function animateBoxOpenTo(target) {
+    if (boxOpenAnimRef.current) {
+      cancelAnimationFrame(boxOpenAnimRef.current);
+      boxOpenAnimRef.current = 0;
+    }
+    const goal = Math.max(0, Math.min(1, Number(target) || 0));
+    const startVal = boxOpenValueRef.current;
+    const distance = Math.abs(goal - startVal);
+    if (distance < 0.004 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setBoxOpenAmount(goal);
+      return;
+    }
+    const duration = Math.max(220, Math.round(520 * Math.sqrt(distance)));
+    const startTime = performance.now();
+    const step = (now) => {
+      const p = Math.min(1, (now - startTime) / duration);
+      setBoxOpenAmount(startVal + (goal - startVal) * p);
+      if (p < 1) {
+        boxOpenAnimRef.current = requestAnimationFrame(step);
+      } else {
+        boxOpenAnimRef.current = 0;
+      }
+    };
+    boxOpenAnimRef.current = requestAnimationFrame(step);
+  }
+
+  useEffect(() => {
     const timer = window.setTimeout(() => setPreviewDimensions(dimensions), 120);
     return () => window.clearTimeout(timer);
   }, [dimensions]);
 
   useEffect(() => {
     const handleKeyDown = (event) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        if (event.key === "Escape") setHelpOpen(false);
+        return;
+      }
       const key = event.key.toLowerCase();
       const isTyping = ["INPUT", "TEXTAREA", "SELECT"].includes(event.target?.tagName);
       if (!isTyping && (event.ctrlKey || event.metaKey) && key === "z") {
@@ -225,7 +321,9 @@ function App() {
       }
       if ((event.ctrlKey || event.metaKey) && key === "s") {
         event.preventDefault();
-        handleSaveProject();
+        if (event.repeat) return;
+        if (isTyping) flushSync(() => event.target.blur());
+        saveShortcutRef.current?.();
       }
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === "e") {
         event.preventDefault();
@@ -242,7 +340,20 @@ function App() {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [projectName, projects, activeProjectId, dimensions, textures, craftLayers, renderSettings, exportSize, customExportSize, exportBackground]);
+  }, []);
+
+  useEffect(() => {
+    if (!desktopApi) return undefined;
+    desktopApi.isWindowMaximized?.().then((maximized) => setIsMaximized(Boolean(maximized))).catch(() => {});
+    const unsubMax = desktopApi.onWindowMaximizedChange?.((maximized) => setIsMaximized(Boolean(maximized)));
+    const unsubSaveClose = desktopApi.onSaveAndCloseRequest?.((action) => {
+      saveAndCloseRef.current?.(action);
+    });
+    return () => {
+      unsubMax?.();
+      unsubSaveClose?.();
+    };
+  }, [desktopApi]);
 
   useEffect(() => {
     if (!desktopMessage) return;
@@ -255,15 +366,42 @@ function App() {
 
   function captureHistorySnapshot() {
     return {
-      projectName, boxType, dimensions, textures: normalizeTextures(textures),
+      ...projectStructure, projectName, boxType, dimensions, textures: normalizeTextures(textures),
       craftLayers: normalizeCraftLayers(craftLayers), renderSettings, exportSize,
       customExportSize, exportBackground, selectedFaceId, activeLayerMode, printSettings,
     };
   }
 
+  function applyProjectStructure(snapshot, resetPose = true) {
+    const fallbackId = defaultTemplateForBoxType(snapshot.boxType);
+    const template = getDielineTemplate(snapshot.dielineTemplate || fallbackId);
+    const resolved = template.id === snapshot.dielineTemplate ? template : getDielineTemplate(fallbackId);
+    setBoxType(resolved.boxType);
+    setDielineTemplate(resolved.id);
+    setDimMode(["inner", "outer"].includes(snapshot.dimMode) ? snapshot.dimMode : "mfg");
+    const thickness = Number(snapshot.boardThickness);
+    setBoardThickness(thickness >= 0.2 && thickness <= 8 ? thickness : resolved.defaultThickness);
+    setBoardFillColor(/^#[0-9a-f]{6}$/i.test(snapshot.boardFillColor) ? snapshot.boardFillColor : "#f5efe4");
+    setSheetArtworkUrl(snapshot.sheetArtworkUrl || "");
+    setSheetArtworkSignature(snapshot.sheetArtworkSignature || "");
+    setDielineOptions({ ...defaultDielineOptions, ...snapshot.dielineOptions });
+    if (resetPose) setBoxOpenDirect(0);
+  }
+
+  function changeStructureSetting(label, current, next, setter) {
+    if (current === next) return;
+    projectHistory.checkpoint(label, 400);
+    setter(next);
+    markDirty();
+  }
+
+  function changeDielineOptions(next) {
+    changeStructureSetting("刀模选项", dielineOptions, next, setDielineOptions);
+  }
+
   function restoreHistorySnapshot(snapshot) {
     setProjectName(snapshot.projectName);
-    setBoxType(snapshot.boxType);
+    applyProjectStructure(snapshot, false);
     setDimensions(snapshot.dimensions);
     setTextures(normalizeTextures(snapshot.textures));
     setCraftLayers(normalizeCraftLayers(snapshot.craftLayers));
@@ -295,12 +433,12 @@ function App() {
     surface.style.setProperty("--glass-y", `${((event.clientY - rect.top) / Math.max(rect.height, 1)) * 100}%`);
   }
 
-  function pushToast(message, kind = "success") {
-    const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    setToasts((current) => [...current.slice(-3), { id, message, kind }]);
+  function pushToast(message, kind = "success", replaceKey = "") {
+    const id = replaceKey || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    setToasts((current) => [...current.filter((toast) => !replaceKey || toast.id !== replaceKey).slice(-3), { id, message, kind }]);
     window.setTimeout(() => {
       setToasts((current) => current.filter((toast) => toast.id !== id));
-    }, kind === "busy" ? 2600 : 4200);
+    }, kind === "busy" ? 2600 : replaceKey ? 2200 : 4200);
   }
 
   function dismissToast(id) {
@@ -320,10 +458,8 @@ function App() {
   }
 
   async function handleSaveProject(forceNew = false) {
-    if (projectLibrary.available) return projectLibrary.saveCurrent(forceNew);
-    saveProject(forceNew);
-    pushToast("项目已保存在当前浏览器中");
-    return null;
+    if (projectLibrary.available) return projectLibrary.saveCurrent(forceNew).catch(() => null);
+    return saveProject(forceNew);
   }
 
   async function openProjectCenter() {
@@ -346,7 +482,123 @@ function App() {
   function updateBoxType(value) {
     projectHistory.checkpoint("盒型");
     setBoxType(value);
+    const nextTpl = defaultTemplateForBoxType(value);
+    setDielineTemplate(nextTpl);
+    setBoardThickness(getDielineTemplate(nextTpl).defaultThickness);
     markDirty();
+  }
+
+  function handleSelectDielineTemplate(templateId) {
+    const tpl = getDielineTemplate(templateId);
+    projectHistory.checkpoint("盒型模板");
+    setDielineTemplate(tpl.id);
+    setBoxType(tpl.boxType);
+    setBoardThickness(tpl.defaultThickness);
+    markDirty();
+  }
+
+  async function quickFillAllFaces(file) {
+    if (!file) return;
+    let decoded;
+    try {
+      decoded = await decodeImageFile(file);
+    } catch (error) {
+      pushToast(error.message || "图片解析失败", "error");
+      return;
+    }
+    projectHistory.checkpoint("单图一键铺满六面");
+    setTextures((current) =>
+      Object.fromEntries(
+        faces.map((face) => [
+          face.id,
+          {
+            name: file.name,
+            url: decoded.url,
+            rotation: current[face.id]?.rotation || 0,
+            flipX: false,
+            flipY: false,
+            fit: "cover",
+            scale: 1,
+            offsetX: 0,
+            offsetY: 0,
+            pixelWidth: decoded.pixelWidth,
+            pixelHeight: decoded.pixelHeight,
+          },
+        ]),
+      ),
+    );
+    markDirty();
+    const fmt = decoded.convertedFrom ? `（已自动解码 ${decoded.convertedFrom}）` : "";
+    pushToast(`已将主图一键铺满六面${fmt}，可直接预览 3D 效果或导出 1:1 印刷刀模`);
+  }
+
+  // 一键导入整张展开图: decode (JPG / PNG / TIFF / PSD / PDF) then open the dieline alignment dialog.
+  async function uploadSheetArtwork(file) {
+    if (!file) return;
+    setSheetImportBusy(true);
+    pushToast("正在解析展开图，请稍候...", "busy");
+    try {
+      const sheet = await decodeSheetFile(file);
+      setSheetImport(sheet);
+      if (sheet.pageCount > 1) pushToast(`PDF 共 ${sheet.pageCount} 页，已使用第 1 页进行对齐`, "busy");
+    } catch (error) {
+      pushToast(error.message || "展开图解析失败", "error");
+    } finally {
+      setSheetImportBusy(false);
+    }
+  }
+
+  async function applySheetImport({ sheet, placement, includeFlaps, keepSheet, layout }) {
+    setSheetImportBusy(true);
+    // Yield a frame so the "正在切分" state paints before the heavy canvas work starts.
+    await new Promise((resolve) => window.requestAnimationFrame(() => resolve()));
+    try {
+      const result = splitSheetToFaces(sheet, layout, placement, { keepSheet });
+      projectHistory.checkpoint("导入整张展开图");
+      setTextures((current) => {
+        const next = { ...current };
+        for (const [faceId, tex] of Object.entries(result.textures)) {
+          next[faceId] = {
+            name: `${sheet.name} · ${faces.find((f) => f.id === faceId)?.label || faceId}`,
+            url: tex.url,
+            rotation: 0,
+            flipX: false,
+            flipY: false,
+            fit: "cover",
+            scale: 1,
+            offsetX: 0,
+            offsetY: 0,
+            pixelWidth: tex.pixelWidth,
+            pixelHeight: tex.pixelHeight,
+          };
+        }
+        return next;
+      });
+      if (keepSheet && result.alignedSheetUrl) {
+        setSheetArtworkUrl(result.alignedSheetUrl);
+        setSheetArtworkSignature(result.signature);
+      } else {
+        setSheetArtworkUrl("");
+        setSheetArtworkSignature("");
+      }
+      setDielineOptions((current) => ({ ...current, includeFlaps, includeArtwork: true }));
+      setSheetImport(null);
+      setStageView("split");
+      markDirty();
+      const count = Object.keys(result.textures).length;
+      pushToast(`已从展开图自动切分 ${count} 个面并贴到 3D 盒子（约 ${Math.round(result.sourcePxPerMm * 25.4)} DPI）`);
+    } catch (error) {
+      pushToast(`切分失败：${error.message || error}`, "error");
+    } finally {
+      setSheetImportBusy(false);
+    }
+  }
+
+  function clearSheetArtwork() {
+    projectHistory.checkpoint("清除整版图");
+    markDirty();
+    setSheetArtworkUrl("");
+    setSheetArtworkSignature("");
   }
 
   function updateRenderSettings(updates) {
@@ -400,19 +652,19 @@ function App() {
 
   async function assignFileToFace(faceId, file) {
     if (!file) return;
+    let decoded;
+    try {
+      decoded = await decodeImageFile(file);
+    } catch (error) {
+      pushToast(error.message || "图片解析失败", "error");
+      return;
+    }
     projectHistory.checkpoint("印刷图");
-    const url = await fileToDataUrl(file);
-    const pixelSize = await new Promise((resolve) => {
-      const image = new Image();
-      image.onload = () => resolve({ pixelWidth: image.naturalWidth, pixelHeight: image.naturalHeight });
-      image.onerror = () => resolve({});
-      image.src = url;
-    });
     setTextures((current) => ({
       ...current,
       [faceId]: {
         name: file.name,
-        url,
+        url: decoded.url,
         rotation: current[faceId]?.rotation || 0,
         flipX: current[faceId]?.flipX || false,
         flipY: current[faceId]?.flipY || false,
@@ -420,19 +672,29 @@ function App() {
         scale: current[faceId]?.scale || 1,
         offsetX: current[faceId]?.offsetX || 0,
         offsetY: current[faceId]?.offsetY || 0,
-        ...pixelSize,
+        pixelWidth: decoded.pixelWidth,
+        pixelHeight: decoded.pixelHeight,
       },
     }));
     markDirty();
+    if (decoded.convertedFrom) {
+      pushToast(`已自动解码 ${decoded.convertedFrom} 并载入到${faces.find((f) => f.id === faceId)?.label || "目标面"}`);
+    }
   }
 
   async function assignCraftToFace(faceId, file) {
     if (!file) return;
+    let decoded;
+    try {
+      decoded = await decodeImageFile(file);
+    } catch (error) {
+      pushToast(error.message || "工艺图解析失败", "error");
+      return;
+    }
     projectHistory.checkpoint("工艺蒙版");
-    const sourceUrl = await fileToDataUrl(file);
     let url;
     try {
-      url = await createCraftMaskDataUrl(sourceUrl);
+      url = await createCraftMaskDataUrl(decoded.url);
     } catch (error) {
       setDesktopMessage(`工艺蒙版转换失败：${error.message}`);
       return;
@@ -591,9 +853,28 @@ function App() {
     });
   }
 
+  saveAndCloseRef.current = async (action) => {
+    try {
+      if (action === "discard") {
+        await projectController.discardChangesOnClose();
+        await desktopApi?.forceCloseWindow?.();
+        return;
+      }
+      const saved = await handleSaveProject(false);
+      if (saved) {
+        await desktopApi?.forceCloseWindow?.();
+      }
+    } catch {
+      // Save failed; keep window open so the user sees the error toast and doesn't lose work.
+    }
+  };
+
   const windowApi = {
     minimize: () => desktopApi?.minimizeWindow?.(),
-    toggleMaximize: () => desktopApi?.toggleMaximizeWindow?.(),
+    toggleMaximize: async () => {
+      const res = await desktopApi?.toggleMaximizeWindow?.();
+      if (typeof res?.maximized === "boolean") setIsMaximized(res.maximized);
+    },
     close: () => desktopApi?.closeWindow?.(),
   };
 
@@ -609,18 +890,42 @@ function App() {
             <span>WangWang Packaging Studio</span>
           </div>
         </div>
-        <div className="titlebar-status">{isDirty ? "有未保存修改" : "已保存"}</div>
+        <div className={`titlebar-status ${isDirty ? "is-dirty" : "is-saved"}`}>{isDirty ? "有未保存修改" : "已保存"}</div>
         {desktopApi && (
           <div className="window-controls">
-            <button type="button" onClick={windowApi.minimize} aria-label="最小化">—</button>
-            <button type="button" onClick={windowApi.toggleMaximize} aria-label="最大化">□</button>
-            <button type="button" onClick={windowApi.close} aria-label="关闭">×</button>
+            <button type="button" onClick={windowApi.minimize} aria-label="最小化" title="最小化">
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                <path d="M1 5h8" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+              </svg>
+            </button>
+            <button type="button" onClick={windowApi.toggleMaximize} aria-label={isMaximized ? "还原窗口" : "最大化"} title={isMaximized ? "还原窗口" : "最大化"}>
+              {isMaximized ? (
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                  <path d="M3 1.5h5.5V7M1.5 3h5.5v5.5H1.5z" fill="none" stroke="currentColor" strokeWidth="1.1" />
+                </svg>
+              ) : (
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                  <rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" strokeWidth="1.1" />
+                </svg>
+              )}
+            </button>
+            <button type="button" className="window-close-btn" onClick={windowApi.close} aria-label="关闭" title="关闭">
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+              </svg>
+            </button>
           </div>
         )}
       </header>
 
       <ProjectToolbar
         projectName={projectName}
+        themeId={themeId}
+        onChangeTheme={(nextId) => {
+          const next = getThemeById(nextId);
+          setThemeId(next.id);
+          pushToast(`已切换主题：${next.name}`, "success", "theme-switch");
+        }}
         exportBusy={exportBusy}
         exportMenuOpen={exportMenuOpen}
         onProjectNameChange={(value) => { setProjectName(value); markDirty(); }}
@@ -636,10 +941,15 @@ function App() {
         onOpenVersionHistory={() => openVersionHistory()}
         onOpenHelp={() => setHelpOpen(true)}
         onToggleExportMenu={() => setExportMenuOpen((open) => !open)}
+        onCloseExportMenu={() => setExportMenuOpen(false)}
         onExportPng={() => runExportAction(exportSinglePng, "导出 PNG")}
         onExportMultiViewPng={() => runExportAction(exportMultiViewPng, "导出多视角 PNG")}
         onExportDeliveryZip={() => runExportAction(exportDeliveryZip, "导出客户交付包")}
         onExportGlb={() => runExportAction(exportGlb, "导出 GLB")}
+        onExportDielinePdf={() => runExportAction(exportDielinePdf, "导出 1:1 印刷刀模 PDF")}
+        onExportDielineSvg={() => runExportAction(exportDielineSvg, "导出带图刀模 SVG")}
+        onExportDielinePng={() => runExportAction(exportDielinePng, "导出带图刀模 PNG")}
+        onExportDielineDxf={() => runExportAction(exportDielineDxf, "导出 CAD 刀模 DXF")}
         onExportAiPromptPack={() => runExportAction(exportAiPromptPack, "导出 AI 提示词")}
       />
       <RecoveryPrompt record={recoveryRecord} onRestore={restoreRecovery} onDiscard={discardRecovery} />
@@ -696,13 +1006,36 @@ function App() {
       {workspaceView === "design" && <StagePanel
         projectName={projectName}
         boxType={boxType}
+        dielineTemplate={dielineTemplate}
+        onSelectDielineTemplate={handleSelectDielineTemplate}
         dimensions={dimensions}
+        dimMode={dimMode}
+        boardThickness={boardThickness}
+        boardFillColor={boardFillColor}
+        onChangeBoardFillColor={(next) => changeStructureSetting("包装底色", boardFillColor, next, setBoardFillColor)}
+        sheetArtworkUrl={sheetArtworkUrl}
+        sheetArtworkSignature={sheetArtworkSignature}
+        onUploadSheetArtwork={uploadSheetArtwork}
+        onClearSheetArtwork={clearSheetArtwork}
+        onQuickFillAllFaces={quickFillAllFaces}
         textures={textures}
         craftLayers={craftLayers}
-        renderSettings={{ ...renderSettings, ...printSettings }}
+        renderSettings={stageSettings}
+        printSettings={printSettings}
         exportBackground={exportBackground}
+        activeStep={activeStep}
         activeLayerMode={activeLayerMode}
+        selectedFaceId={selectedFaceId}
         selectedFaceLabel={selectedFace.label}
+        onSelectFace={setSelectedFaceId}
+        stageView={stageView}
+        onChangeStageView={setStageView}
+        stageBackdrop={currentTheme.stageBackdrop}
+        openAmount={boxOpenAmount}
+        onChangeOpenAmount={setBoxOpenDirect}
+        onAnimateOpenAmount={animateBoxOpenTo}
+        dielineOptions={dielineOptions}
+        onChangeDielineOptions={changeDielineOptions}
         onPreviewReady={setPreviewApi}
         onResetView={() => previewApi?.resetView()}
         onSwitchPrint={() => { setActiveLayerMode("print"); setActiveStep("print"); }}
@@ -740,7 +1073,13 @@ function App() {
           <BoxInspector
             boxType={boxType}
             boxTypes={boxTypes}
+            dielineTemplate={dielineTemplate}
+            onSelectDielineTemplate={handleSelectDielineTemplate}
             dimensions={dimensions}
+            dimMode={dimMode}
+            onChangeDimMode={(next) => changeStructureSetting("尺寸模式", dimMode, next, setDimMode)}
+            boardThickness={boardThickness}
+            onChangeBoardThickness={(next) => changeStructureSetting("纸板厚度", boardThickness, next, setBoardThickness)}
             renderSettings={renderSettings}
             printSettings={printSettings}
             printResult={printResult}
@@ -803,6 +1142,9 @@ function App() {
             renderSettings={renderSettings}
             onSelectFace={setSelectedFaceId}
             onMultiUpload={handleMultiUpload}
+            onQuickFillAllFaces={quickFillAllFaces}
+            onImportSheet={uploadSheetArtwork}
+            sheetImportBusy={sheetImportBusy}
             onLayerPointerDown={beginLayerDrag}
             onLayerPointerMove={moveLayerDrag}
             onLayerPointerEnd={endLayerDrag}
@@ -831,6 +1173,9 @@ function App() {
             lastOutputFolder={lastOutputFolder}
             desktopMessage={desktopMessage}
             exportBusy={exportBusy}
+            dielineOptions={dielineOptions}
+            onChangeDielineOptions={changeDielineOptions}
+            onOpen2dDielinePreview={() => setStageView("2d")}
             preflight={exportPreflight}
             exportReceipt={exportReceipt}
             onNavigateToIssue={switchStep}
@@ -842,12 +1187,24 @@ function App() {
             onExportDeliveryZip={() => runExportAction(exportDeliveryZip, "导出客户交付包")}
             onExportAiPromptPack={() => runExportAction(exportAiPromptPack, "导出 AI 方案提示词")}
             onExportGlb={() => runExportAction(exportGlb, "导出 3D 模型 GLB")}
-            onExportDielineSvg={() => runExportAction(exportDielineSvg, "导出刀版 SVG")}
+            onExportDielinePdf={() => runExportAction(exportDielinePdf, "导出 1:1 印刷刀模 PDF")}
+            onExportDielineSvg={() => runExportAction(exportDielineSvg, "导出带图刀模 SVG")}
+            onExportDielinePng={() => runExportAction(exportDielinePng, "导出带图刀模 PNG")}
+            onExportDielineDxf={() => runExportAction(exportDielineDxf, "导出 CAD 刀模 DXF")}
             onOpenOutputFolder={openOutputFolder}
           />
         )}
       </aside>}
       {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
+      {sheetImport && (
+        <SheetAlignDialog
+          sheet={sheetImport}
+          busy={sheetImportBusy}
+          layoutParams={sheetLayoutParams}
+          onCancel={() => setSheetImport(null)}
+          onConfirm={applySheetImport}
+        />
+      )}
       <ToastStackPanel toasts={toasts} onDismiss={dismissToast} />
     </main>
   );

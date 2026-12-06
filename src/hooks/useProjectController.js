@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createProjectDocument, createRecoveryRecord, parseProjectDocument } from "../domain/project-document.js";
 import {
   faces,
-  isProjectLike,
   materializeLayerAssets,
   normalizeCraftLayers,
   normalizeTextures,
@@ -35,7 +34,8 @@ export function useProjectController({
   confirmDiscardUnsaved,
   pushToast,
   projectName, setProjectName,
-  boxType, setBoxType,
+  boxType,
+  projectStructure, applyProjectStructure,
   dimensions, setDimensions,
   textures, setTextures,
   craftLayers, setCraftLayers,
@@ -59,6 +59,40 @@ export function useProjectController({
   setLastOutputFolder,
 }) {
   const [projectsHydrated, setProjectsHydrated] = useState(false);
+  const sessionRef = useRef(0);
+  const recoveryQueue = useRef(Promise.resolve());
+  const recoveryTimer = useRef(null);
+  const pendingRecovery = useRef(recoveryRecord);
+  pendingRecovery.current = recoveryRecord;
+  const revision = useMemo(() => Symbol(), [
+    projectName, boxType, projectStructure, dimensions, textures, craftLayers, renderSettings,
+    printSettings, exportSize, customExportSize, exportBackground, aiPrompt, assistantResult,
+  ]);
+  const latestRevision = useRef(revision);
+  latestRevision.current = revision;
+
+  function queueRecovery(operation) {
+    const result = recoveryQueue.current.then(operation);
+    recoveryQueue.current = result.catch(() => {});
+    return result;
+  }
+
+  function clearCurrentRecovery() {
+    window.clearTimeout(recoveryTimer.current);
+    const pending = pendingRecovery.current;
+    if (pending && desktopApi?.writeRecovery) return queueRecovery(() => desktopApi.writeRecovery(pending));
+    if (desktopApi?.clearRecovery) return queueRecovery(() => desktopApi.clearRecovery());
+  }
+
+  async function discardChangesOnClose() {
+    try {
+      sessionRef.current++;
+      await clearCurrentRecovery();
+    } catch (error) {
+      pushToast(`清理恢复记录失败：${error.message}`, "error");
+      throw error;
+    }
+  }
 
   useEffect(() => {
     if (desktopApi?.projectLibrary) {
@@ -73,11 +107,6 @@ export function useProjectController({
   }, [desktopApi, setProjects]);
 
   useEffect(() => {
-    if (!projectsHydrated || desktopApi?.projectLibrary) return;
-    localStorage.setItem(storageKey, JSON.stringify(projects));
-  }, [desktopApi, projects, projectsHydrated]);
-
-  useEffect(() => {
     if (!desktopApi?.readRecovery) return;
     desktopApi.readRecovery().then((record) => {
       if (record?.document?.project && !record.error) setRecoveryRecord(record);
@@ -86,11 +115,12 @@ export function useProjectController({
 
   useEffect(() => {
     if (!desktopApi?.writeRecovery || !projectsHydrated || !isDirty) return;
-    const timer = window.setTimeout(() => {
-      desktopApi.writeRecovery(createRecoveryRecord(createProjectSnapshot())).catch(() => {});
+    recoveryTimer.current = window.setTimeout(() => {
+      const record = currentRecoveryRecord();
+      queueRecovery(() => desktopApi.writeRecovery(record));
     }, 1200);
-    return () => window.clearTimeout(timer);
-  }, [desktopApi, projectsHydrated, isDirty, projectName, boxType, dimensions, textures, craftLayers, renderSettings, printSettings, exportSize, customExportSize, exportBackground, aiPrompt, assistantResult, aiResult]);
+    return () => window.clearTimeout(recoveryTimer.current);
+  }, [desktopApi, projectsHydrated, isDirty, revision, activeProjectId]);
 
   useEffect(() => {
     const handleBeforeUnload = (event) => {
@@ -108,6 +138,7 @@ export function useProjectController({
       name: projectName.trim() || "未命名包装",
       updatedAt: new Date().toLocaleString("zh-CN", { hour12: false }),
       boxType,
+      ...projectStructure,
       dimensions,
       textures: normalizeTextures(textures),
       craftLayers: normalizeCraftLayers(craftLayers),
@@ -125,26 +156,62 @@ export function useProjectController({
     };
   }
 
+  function beginProjectSave(forceNew = false) {
+    const session = sessionRef.current;
+    const isCurrent = () => session === sessionRef.current && revision === latestRevision.current;
+    return {
+      snapshot: createProjectSnapshot(forceNew ? crypto.randomUUID() : undefined),
+      isCurrent,
+      finish(projectId) {
+        if (session !== sessionRef.current) return;
+        setActiveProjectId(projectId);
+        if (isCurrent()) {
+          setIsDirty(false);
+          clearCurrentRecovery();
+        }
+      },
+    };
+  }
+
+  function currentRecoveryRecord() {
+    return { ...createRecoveryRecord(createProjectSnapshot()), activeProjectId };
+  }
+
+  function persistBrowserProjects(nextProjects) {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(nextProjects));
+      setProjects(nextProjects);
+      return true;
+    } catch (error) {
+      pushToast(error?.name === "QuotaExceededError" ? "保存失败：浏览器存储空间不足，请减小图片或使用桌面版" : "保存失败：无法写入浏览器存储", "error");
+      return false;
+    }
+  }
+
   function saveProject(forceNew = false) {
-    const snapshot = createProjectSnapshot(forceNew ? crypto.randomUUID() : activeProjectId || crypto.randomUUID());
-    setProjects((current) => [snapshot, ...current.filter((project) => project.id !== snapshot.id)]);
-    setActiveProjectId(snapshot.id);
-    setIsDirty(false);
-    desktopApi?.clearRecovery?.().catch(() => {});
+    const { snapshot, finish } = beginProjectSave(forceNew);
+    const remaining = readProjects().filter((project) => project.id !== snapshot.id);
+    if (!persistBrowserProjects([snapshot, ...remaining])) return null;
+    finish(snapshot.id);
+    pushToast("项目已保存在当前浏览器中");
+    return snapshot;
   }
 
   async function exportProjectFile() {
     if (!desktopApi) return;
-    const result = await desktopApi.saveProjectFile(createProjectDocument(createProjectSnapshot()));
-    if (result?.canceled) return;
-    setDesktopMessage(result?.filePath ? `已导出：${result.filePath}` : "项目 JSON 已导出");
-    setIsDirty(false);
-    desktopApi?.clearRecovery?.().catch(() => {});
+    try {
+      const result = await desktopApi.saveProjectFile(createProjectDocument(createProjectSnapshot()));
+      if (result?.canceled) return;
+      if (!result?.filePath || result.error) throw new Error(result?.error || "未能写入文件");
+      setDesktopMessage(`已导出：${result.filePath}`);
+    } catch (error) {
+      setDesktopMessage(`项目 JSON 导出失败：${error.message}`);
+    }
   }
 
   async function importProjectFile() {
     if (!desktopApi || !confirmDiscardUnsaved("导入项目")) return;
-    const result = await desktopApi.openProjectFile();
+    const result = await desktopApi.openProjectFile().catch((error) => ({ error: error.message }));
     if (result?.canceled) return;
     if (result?.error) {
       setDesktopMessage(`导入失败：${result.error}`);
@@ -157,13 +224,7 @@ export function useProjectController({
       setDesktopMessage("导入失败：不是有效的汪汪队包装生成项目");
       return;
     }
-    const importedProject = {
-      ...parsed.project,
-      id: parsed.project.id || crypto.randomUUID(),
-      updatedAt: parsed.project.updatedAt || new Date().toLocaleString("zh-CN", { hour12: false }),
-    };
-    setProjects((current) => [importedProject, ...current.filter((project) => project.id !== importedProject.id)]);
-    loadProject(importedProject, true);
+    if (!openImportedProject(parsed.project)) return;
     setDesktopMessage(result?.filePath ? `已导入：${result.filePath}` : "项目 JSON 已导入");
   }
 
@@ -191,8 +252,6 @@ export function useProjectController({
       setDesktopMessage(result?.folderPath ? `项目文件夹已保存：${result.folderPath}` : "项目文件夹已保存");
       if (result?.folderPath) {
         setLastOutputFolder(result.folderPath);
-        setIsDirty(false);
-        desktopApi?.clearRecovery?.().catch(() => {});
       }
     } catch (error) {
       setDesktopMessage(`项目文件夹保存失败：${error.message}`);
@@ -201,31 +260,44 @@ export function useProjectController({
 
   async function importProjectFolder() {
     if (!desktopApi || !confirmDiscardUnsaved("打开项目文件夹")) return;
-    const result = await desktopApi.openProjectFolder();
+    const result = await desktopApi.openProjectFolder().catch((error) => ({ error: error.message }));
     if (result?.canceled) return;
     if (result?.error) {
       setDesktopMessage(`打开项目文件夹失败：${result.error}`);
       return;
     }
-    if (!isProjectLike(result?.project)) {
+    let parsed;
+    try {
+      parsed = parseProjectDocument(result?.project);
+    } catch {
       setDesktopMessage("打开项目文件夹失败：未找到有效项目");
       return;
     }
-    const importedProject = {
-      ...result.project,
-      id: result.project.id || crypto.randomUUID(),
-      updatedAt: result.project.updatedAt || new Date().toLocaleString("zh-CN", { hour12: false }),
-    };
-    setProjects((current) => [importedProject, ...current.filter((project) => project.id !== importedProject.id)]);
-    loadProject(importedProject, true);
+    if (!openImportedProject(parsed.project)) return;
     const missing = result?.missingAssets?.length ? `，缺失素材：${result.missingAssets.slice(0, 4).join("、")}` : "";
     setDesktopMessage(result?.folderPath ? `项目文件夹已打开：${result.folderPath}${missing}` : "项目文件夹已打开");
   }
 
+  function openImportedProject(project) {
+    if (desktopApi.projectLibrary) {
+      return loadProject({ ...project, id: null }, true);
+    }
+    const imported = { ...project, id: project.id || crypto.randomUUID() };
+    imported.updatedAt ||= new Date().toLocaleString("zh-CN", { hour12: false });
+    const remaining = readProjects().filter((entry) => entry.id !== imported.id);
+    if (!persistBrowserProjects([imported, ...remaining])) return false;
+    return loadProject(imported, true);
+  }
+
   function resetProjectState() {
+    sessionRef.current++;
+    clearCurrentRecovery();
+    projectHistory.clear();
+    applyProjectStructure({ boxType: "foldingCarton" });
+    setAiPrompt("");
+    setAssistantResult("");
     setActiveProjectId(null);
     setProjectName("未命名包装");
-    setBoxType("foldingCarton");
     setDimensions({ length: 480, width: 330, height: 120 });
     setTextures(starterTextures);
     setCraftLayers(starterCraftLayers);
@@ -240,16 +312,19 @@ export function useProjectController({
 
   function createProject() {
     if (!confirmDiscardUnsaved("新建项目")) return;
-    projectHistory.clear();
     resetProjectState();
   }
 
   function loadSampleProject() {
     if (!confirmDiscardUnsaved("载入示例包装")) return;
+    sessionRef.current++;
+    clearCurrentRecovery();
     projectHistory.clear();
+    applyProjectStructure({ boxType: "foldingCarton" });
+    setAiPrompt("");
+    setAssistantResult("");
     setActiveProjectId(null);
     setProjectName("苹果包装测试样机");
-    setBoxType("foldingCarton");
     setDimensions({ length: 484, width: 354, height: 99 });
     setTextures(Object.fromEntries(faces.map((face) => [face.id, {
       name: sampleFaceFiles[face.id], url: assetPath(`samples/${sampleFaceFiles[face.id]}`),
@@ -272,15 +347,17 @@ export function useProjectController({
 
   function loadProject(project, skipConfirm = false) {
     if (!skipConfirm && !confirmDiscardUnsaved("切换项目")) return false;
+    sessionRef.current++;
+    clearCurrentRecovery();
     projectHistory.clear();
+    applyProjectStructure(project);
     setActiveProjectId(project.id);
-    setProjectName(project.name);
-    setBoxType(project.boxType || "foldingCarton");
-    setDimensions(project.dimensions);
+    setProjectName(typeof project.name === "string" && project.name.trim() ? project.name : "未命名包装");
+    setDimensions(Object.fromEntries(["length", "width", "height"].map((key) => [key, Number(project.dimensions[key])])));
     setTextures(normalizeTextures(project.textures));
     setCraftLayers(normalizeCraftLayers(project.craftLayers));
-    setRenderSettings(project.renderSettings || defaultRenderSettings);
-    setPrintSettings(project.printSettings || defaultPrintSettings);
+    setRenderSettings({ ...defaultRenderSettings, ...project.renderSettings });
+    setPrintSettings({ ...defaultPrintSettings, ...project.printSettings });
     setExportSize(project.exportSize || "current");
     setCustomExportSize(project.customExportSize || { width: 2400, height: 1800 });
     setExportBackground(project.exportBackground || "studio");
@@ -291,12 +368,13 @@ export function useProjectController({
   }
 
   function restoreRecovery() {
+    if (!confirmDiscardUnsaved("恢复未保存项目")) return;
     try {
       const parsed = parseProjectDocument(recoveryRecord?.document);
       loadProject({ ...parsed.project, id: parsed.project.id || crypto.randomUUID() }, true);
+      if (Object.hasOwn(recoveryRecord, "activeProjectId")) setActiveProjectId(recoveryRecord.activeProjectId);
       setIsDirty(true);
       setRecoveryRecord(null);
-      desktopApi?.clearRecovery?.().catch(() => {});
       pushToast("已恢复未保存项目");
     } catch (error) {
       setDesktopMessage(`恢复失败：${error.message}`);
@@ -305,7 +383,12 @@ export function useProjectController({
 
   function discardRecovery() {
     setRecoveryRecord(null);
-    desktopApi?.clearRecovery?.().catch(() => {});
+    if (isDirty && desktopApi?.writeRecovery) {
+      const record = currentRecoveryRecord();
+      queueRecovery(() => desktopApi.writeRecovery(record));
+    } else if (desktopApi?.clearRecovery) {
+      queueRecovery(() => desktopApi.clearRecovery());
+    }
   }
 
   function deleteProject(projectId = activeProjectId) {
@@ -313,7 +396,7 @@ export function useProjectController({
     const target = projects.find((project) => project.id === projectId);
     const label = target?.name ? `「${target.name}」` : "当前项目";
     if (!window.confirm(`确定删除${label}吗？此操作不能撤销。`)) return;
-    setProjects((current) => current.filter((project) => project.id !== projectId));
+    if (!persistBrowserProjects(readProjects().filter((project) => project.id !== projectId))) return;
     if (projectId === activeProjectId) resetProjectState();
   }
 
@@ -323,6 +406,7 @@ export function useProjectController({
 
   return {
     createProjectSnapshot,
+    beginProjectSave,
     saveProject,
     exportProjectFile,
     importProjectFile,
@@ -334,6 +418,7 @@ export function useProjectController({
     resetProjectState,
     restoreRecovery,
     discardRecovery,
+    discardChangesOnClose,
     deleteProject,
     openOutputFolder,
   };

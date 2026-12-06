@@ -9,7 +9,7 @@ export function useProjectLibrary({
   desktopApi,
   previewApi,
   pngExportOptions,
-  createProjectSnapshot,
+  beginProjectSave,
   loadProject,
   setProjects,
   activeProjectId,
@@ -60,7 +60,7 @@ export function useProjectLibrary({
     if (!api) return null;
     if (saveInFlightRef.current) return saveInFlightRef.current;
     const saveTask = run(source === "autosave" ? "正在自动保存" : "正在保存", async () => {
-      const snapshot = createProjectSnapshot(forceNew ? crypto.randomUUID() : undefined);
+      const draft = beginProjectSave(forceNew);
       let thumbnailDataUrl = null;
       try {
         const preview = await previewApi?.capturePng?.({ ...pngExportOptions, width: 640, height: 420, download: false });
@@ -69,17 +69,15 @@ export function useProjectLibrary({
         // A preview is optional; project data remains the source of truth.
       }
       const saved = unwrap(await api.save({
-        project: snapshot,
+        project: draft.snapshot,
         source: forceNew ? "save-as" : source,
         thumbnailDataUrl,
       }));
-      setActiveProjectId(saved.project.id);
-      setIsDirty(false);
-      await desktopApi?.clearRecovery?.().catch(() => {});
+      draft.finish(saved.project.id);
       await refresh();
       if (forceNew) pushToast("已另存为新项目");
       else if (source === "manual") pushToast("项目已保存到软件内");
-      return saved.project;
+      return draft.isCurrent() ? saved.project : null;
     }, { silentError: source === "autosave" });
     saveInFlightRef.current = saveTask;
     try {

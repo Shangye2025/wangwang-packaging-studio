@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Elana-va/wangwang-packaging-studio/actions"><img alt="Build" src="https://img.shields.io/badge/build-local_verified-2ea44f"></a>
+  <a href="https://github.com/Shangye2025/wangwang-packaging-studio/releases/latest"><img alt="下载 Windows x64 便携版" src="https://img.shields.io/badge/Windows_x64-Portable_ZIP-0078d4"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-f1f1f1"></a>
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows-0078d4">
   <img alt="Status" src="https://img.shields.io/badge/status-MVP%20%2F%20trial-f59e0b">
@@ -27,6 +27,16 @@
 </p>
 
 ---
+
+## Windows 便携版
+
+下载 Release 页面「Assets」中的 Windows x64 便携 ZIP，完整解压到一个可写文件夹，然后双击 **汪汪队包装生成.exe**。项目保存在程序旁的 `data` 文件夹，迁移时请复制整个程序文件夹。[下载最新版](https://github.com/Shangye2025/wangwang-packaging-studio/releases/latest)
+
+本项目基于 WangWang Packaging Studio，保留原提交历史和 MIT 许可证。[上游仓库](https://github.com/Elana-va/wangwang-packaging-studio) · [许可证](LICENSE)
+
+- 在 3D 预览中拖动开合滑杆，可检查飞机盒、平口箱、天地盖、自锁底盒、直插盒、反插盒、挂孔盒和手提纸袋的折叠过程。
+- 切换到「2D 刀模」或「2D+3D 分屏」，可调整纸板厚度及制造、内外尺寸，对齐整版印刷图，导出 PDF、SVG、PNG 或 DXF。
+- 保存项目后可以恢复盒型、厚度、底色和整版图。效果图可导出为透明 PNG、多视角 PNG 或带工艺蒙版的 GLB。
 
 ## 从这里开始
 
@@ -299,7 +309,7 @@ macOS和Linux：源码理论上可由Electron运行，但仓库没有对应安�
 ### 克隆与安装
 
 ```bash
-git clone https://github.com/Elana-va/wangwang-packaging-studio.git
+git clone https://github.com/Shangye2025/wangwang-packaging-studio.git
 cd wangwang-packaging-studio
 pnpm install
 ```
@@ -386,7 +396,7 @@ AI密钥不通过仓库环境变量配置，而是在桌面应用内保存。
 ### 明确不支持
 
 - 生产级参数化刀模、ICC转换、陷印、专色和油墨管理；
-- PSD、AI、PDF专业原稿解析；
+- 原生 AI 矢量稿和 PSD 图层编辑；PSD 导入使用合成图，PDF 整版图导入使用第一页；
 - 多用户、云同步、订单、SKU和计费；
 - HTTP API、Webhook、MCP Server和远程任务调度；
 - 无人审核的自动发布或生产下单。

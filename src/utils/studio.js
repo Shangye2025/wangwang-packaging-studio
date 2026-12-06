@@ -36,7 +36,7 @@ export const steps = [
   { id: "print", label: "印刷图", description: "六面贴图" },
   { id: "craft", label: "工艺", description: "烫金、UV mask" },
   { id: "ai", label: "AI", description: "提示词、生图" },
-  { id: "export", label: "导出", description: "PNG、GLB" },
+  { id: "export", label: "导出", description: "3D图、2D刀模" },
 ];
 
 export const starterTextures = Object.fromEntries(faces.map((face) => [face.id, null]));
@@ -79,7 +79,8 @@ export function normalizeCraftLayers(nextLayers = {}) {
 
 export function readProjects() {
   try {
-    return JSON.parse(localStorage.getItem(storageKey) || "[]");
+    const projects = JSON.parse(localStorage.getItem(storageKey) || "[]");
+    return Array.isArray(projects) ? projects.filter(isProjectLike) : [];
   } catch {
     return [];
   }
@@ -285,8 +286,9 @@ export function createDeliveryReadme(project, exportSizeLabel, viewCount) {
 }
 
 export function createDeliveryIndexHtml(project, exportSizeLabel, views = []) {
+  const displayName = String(project.name || "未命名包装").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   const cards = views.map((view) => `<figure><img src="views/view-${view.id}.png" alt="${view.label}" /><figcaption>${view.label}</figcaption></figure>`).join("\n");
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>${project.name} - WangWang Packaging Delivery</title><style>body{margin:0;background:#eef2f6;color:#172033;font-family:"Microsoft YaHei","Segoe UI",Arial,sans-serif}header{padding:24px 28px;background:#fff;border-bottom:1px solid #dce3ee}h1{margin:0;font-size:24px}p{margin:8px 0 0;color:#667085}main{display:grid;gap:18px;padding:20px 28px 32px}section{background:#fff;border:1px solid #dce3ee;border-radius:10px;padding:16px}h2{margin:0 0 12px;font-size:16px}.hero img{width:100%;max-height:520px;object-fit:contain;background:#f5f2ea;border-radius:8px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}figure{margin:0;border:1px solid #e3e8f0;border-radius:8px;overflow:hidden;background:#f8fafc}figure img{width:100%;aspect-ratio:4/3;object-fit:contain;display:block}figcaption{padding:8px 10px;color:#667085;font-size:12px;background:#fff}a{color:#3158e8;font-weight:700}</style></head><body><header><h1>${project.name}</h1><p>${project.dimensions.length} x ${project.dimensions.width} x ${project.dimensions.height} mm / ${exportSizeLabel}</p></header><main><section class="hero"><h2>客户提案主图</h2><img src="views/hero.png" alt="Hero render" /></section><section><h2>多视角预览</h2><div class="grid">${cards}</div></section><section><h2>3D 模型</h2><p>打开 <a href="model/glb-preview.html">model/glb-preview.html</a> 预览 GLB，或用 Windows 3D Viewer、Blender、在线 glTF Viewer 打开 <strong>model/packaging-model.glb</strong>。</p></section></main></body></html>`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>${displayName} - WangWang Packaging Delivery</title><style>body{margin:0;background:#eef2f6;color:#172033;font-family:"Microsoft YaHei","Segoe UI",Arial,sans-serif}header{padding:24px 28px;background:#fff;border-bottom:1px solid #dce3ee}h1{margin:0;font-size:24px}p{margin:8px 0 0;color:#667085}main{display:grid;gap:18px;padding:20px 28px 32px}section{background:#fff;border:1px solid #dce3ee;border-radius:10px;padding:16px}h2{margin:0 0 12px;font-size:16px}.hero img{width:100%;max-height:520px;object-fit:contain;background:#f5f2ea;border-radius:8px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}figure{margin:0;border:1px solid #e3e8f0;border-radius:8px;overflow:hidden;background:#f8fafc}figure img{width:100%;aspect-ratio:4/3;object-fit:contain;display:block}figcaption{padding:8px 10px;color:#667085;font-size:12px;background:#fff}a{color:#3158e8;font-weight:700}</style></head><body><header><h1>${displayName}</h1><p>${project.dimensions.length} x ${project.dimensions.width} x ${project.dimensions.height} mm / ${exportSizeLabel}</p></header><main><section class="hero"><h2>客户提案主图</h2><img src="views/hero.png" alt="Hero render" /></section><section><h2>多视角预览</h2><div class="grid">${cards}</div></section><section><h2>3D 模型</h2><p>打开 <a href="model/glb-preview.html">model/glb-preview.html</a> 预览 GLB，或用 Windows 3D Viewer、Blender、在线 glTF Viewer 打开 <strong>model/packaging-model.glb</strong>。</p></section></main></body></html>`;
 }
 
 export function createGlbPreviewHtml() {

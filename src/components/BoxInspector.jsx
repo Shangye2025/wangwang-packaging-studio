@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { NumericDraftInput } from "./NumericDraftInput.jsx";
+import { SegmentedControl } from "./SegmentedControl.jsx";
 import { GlassSelect } from "./GlassSelect.jsx";
 import { PrintProductionInspector } from "./PrintProductionInspector.jsx";
 import { convertUnit } from "../domain/print-preflight.js";
+import { computeDimensionTriple, DIELINE_TEMPLATES, getDielineTemplate } from "../domain/dieline-engine.js";
 
 const dimensionFields = [
   ["length", "长"],
@@ -12,7 +14,13 @@ const dimensionFields = [
 export function BoxInspector({
   boxType,
   boxTypes,
+  dielineTemplate,
+  onSelectDielineTemplate,
   dimensions,
+  dimMode = "mfg",
+  onChangeDimMode,
+  boardThickness = 1.5,
+  onChangeBoardThickness,
   renderSettings,
   onBoxTypeChange,
   onDimensionChange,
@@ -22,31 +30,91 @@ export function BoxInspector({
   onPrintSettingsChange,
   onApplyDimensionPreset,
 }) {
-  const selectedBoxType = boxTypes.find((type) => type.id === boxType);
-  const [draftDimensions, setDraftDimensions] = useState(() => Object.fromEntries(dimensionFields.map(([key]) => [key, String(dimensions[key])])));
+  const selectedTemplate = getDielineTemplate(dielineTemplate);
+  const triple = computeDimensionTriple({ dimensions, dimMode, boardThickness, templateId: selectedTemplate.id });
+  const unit = printSettings.unit;
 
-  useEffect(() => {
-    setDraftDimensions(Object.fromEntries(dimensionFields.map(([key]) => [key, String(printSettings.unit === "in" ? convertUnit(dimensions[key], "mm", "in") : dimensions[key])])));
-  }, [dimensions.length, dimensions.width, dimensions.height, printSettings.unit]);
-
-  function commitDimension(key, rawValue = draftDimensions[key]) {
-    const parsed = Number(rawValue);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      setDraftDimensions((current) => ({ ...current, [key]: String(dimensions[key]) }));
-      return;
-    }
-    const millimeters = printSettings.unit === "in" ? convertUnit(parsed, "in", "mm") : parsed;
-    onDimensionChange(key, String(Math.round(millimeters)));
-  }
+  const stepThickness = (delta) => {
+    const next = Math.max(0.2, Math.min(8, Math.round((Number(boardThickness) + delta) * 10) / 10));
+    onChangeBoardThickness?.(next);
+  };
 
   return (
     <section className="inspector-card">
       <div className="card-heading">
-        <span>BOX</span>
-        <strong>盒型与画面</strong>
+        <span>BOX &amp; DIELINE TEMPLATE</span>
+        <strong>盒型模板与尺寸</strong>
       </div>
       <label className="select-label">
-        盒型
+        包装盒型模板（8 大专业刀模）
+        <GlassSelect
+          ariaLabel="包装盒型模板"
+          value={selectedTemplate.id}
+          options={DIELINE_TEMPLATES.map((tpl) => ({
+            value: tpl.id,
+            label: `${tpl.label} · ${tpl.category}`,
+            description: tpl.description,
+          }))}
+          onChange={(tplId) => onSelectDielineTemplate?.(tplId)}
+        />
+      </label>
+      <div className="status-note">
+        {selectedTemplate.description}
+      </div>
+
+      <SegmentedControl
+        className="dim-mode-bar"
+        label="尺寸类型"
+        value={dimMode}
+        options={[["mfg", "制造尺寸"], ["inner", "内尺寸"], ["outer", "外尺寸"]]}
+        onChange={onChangeDimMode}
+      />
+
+      <div className="dimension-grid">
+        {dimensionFields.map(([key, label]) => (
+          <label key={key}>
+            <span>{label}</span>
+            <NumericDraftInput
+              type="text"
+              value={convertUnit(dimensions[key], "mm", unit)}
+              aria-label={`${label}度`}
+              onCommit={(value) => {
+                const millimeters = convertUnit(value, unit, "mm");
+                if (millimeters > 0) onDimensionChange(key, millimeters);
+              }}
+            />
+            <small>{printSettings.unit}</small>
+          </label>
+        ))}
+      </div>
+
+      <div className="thickness-row">
+        <span>纸板厚度</span>
+        <div className="stepper">
+          <button type="button" onClick={() => stepThickness(-0.1)} aria-label="减小纸板厚度" disabled={boardThickness <= 0.2}>−</button>
+          <NumericDraftInput
+            min={0.2}
+            max={8}
+            step="0.1"
+            value={boardThickness}
+            aria-label="纸板厚度毫米"
+            onCommit={(value) => onChangeBoardThickness?.(Math.round(value * 10) / 10)}
+          />
+          <button type="button" onClick={() => stepThickness(0.1)} aria-label="增大纸板厚度" disabled={boardThickness >= 8}>+</button>
+          <small>mm</small>
+        </div>
+      </div>
+
+      <div className="triple-dim-summary">
+        <div><span>制造尺寸</span><b>{triple.mfg.length} × {triple.mfg.width} × {triple.mfg.height} mm</b></div>
+        <div><span>内尺寸</span><b>{triple.inner.length} × {triple.inner.width} × {triple.inner.height} mm</b></div>
+        <div><span>外尺寸</span><b>{triple.outer.length} × {triple.outer.width} × {triple.outer.height} mm</b></div>
+      </div>
+
+      <PrintProductionInspector settings={printSettings} result={printResult} onSettingsChange={onPrintSettingsChange} onApplyPreset={onApplyDimensionPreset} />
+
+      <label className="select-label">
+        3D 渲染结构
         <GlassSelect
           ariaLabel="盒型"
           value={boxType}
@@ -54,37 +122,6 @@ export function BoxInspector({
           onChange={onBoxTypeChange}
         />
       </label>
-      <div className="status-note">
-        {selectedBoxType?.description}
-      </div>
-      <div className="dimension-grid">
-        {dimensionFields.map(([key, label]) => (
-          <label key={key}>
-            <span>{label}</span>
-            <input
-              type="text"
-              inputMode="numeric"
-              pattern="[0-9]*"
-              value={draftDimensions[key]}
-              aria-label={`${label}度`}
-              onFocus={(event) => event.currentTarget.select()}
-              onChange={(event) => setDraftDimensions((current) => ({ ...current, [key]: event.target.value.replace(/[^0-9]/g, "") }))}
-              onBlur={(event) => commitDimension(key, event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.currentTarget.blur();
-                }
-                if (event.key === "Escape") {
-                  setDraftDimensions((current) => ({ ...current, [key]: String(dimensions[key]) }));
-                  event.currentTarget.blur();
-                }
-              }}
-            />
-            <small>{printSettings.unit}</small>
-          </label>
-        ))}
-      </div>
-      <PrintProductionInspector settings={printSettings} result={printResult} onSettingsChange={onPrintSettingsChange} onApplyPreset={onApplyDimensionPreset} />
       <label className="select-label">
         纸张
         <GlassSelect
