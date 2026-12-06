@@ -67,5 +67,19 @@ with zipfile.ZipFile(archive) as z:
               "TIFF_pixels": ink.size, "TIFF_dpi_xy": dpi, "TIFF_bytes": z.getinfo("print/artwork-cmyk.tif").file_size,
               "PDF": files, "source_dpi": job["sourceDpi"], "max_TAC_percent": 100*maximum_ink/255, "ICC_SHA256": ICC_SHA,
               "rendered_PDF_TIFF_max_channel_delta_p95": error}
+    if (out / "source-sheet.pdf").is_file():
+        original = PdfReader(out / "source-sheet.pdf").pages[0]
+        photo = next(obj.get_object() for obj in original["/Resources"]["/XObject"].get_object().values())
+        assert np.allclose([float(original.mediabox.width)*25.4/72, float(original.mediabox.height)*25.4/72],
+                           (2122, 900), atol=.0001, rtol=0)
+        assert photo["/Width"] > 16384
+        assert min(job["sourceDpi"].values()) >= 200 and len(job["sourceDpi"]) == 7
+        # Three asymmetric color patches on the actual cut blank, after placement, split and separation.
+        samples = [rgb.getpixel((int(rgb.width*(5+2122*x)/2132), int(rgb.height*(5+900*y)/910)))
+                   for x,y in [(.12,.45), (.34,.38), (.68,.60)]]
+        orange, black, cyan = samples
+        assert orange[0] > orange[1] + 45 and orange[1] > orange[2] + 45 and max(black) < 80 and cyan[2] > cyan[0] + 80, samples
+        report["original_sheet_pixels"] = [photo["/Width"], photo["/Height"]]
+        report["registered_printed_RGB_samples"] = samples
     (out / "rsc-file-validation.json").write_text(json.dumps(report, indent=2), encoding="utf8")
     print(json.dumps(report))

@@ -78,6 +78,7 @@ try {
   const fixture=Buffer.from(image,"base64");await fs.writeFile(path.join(output,"source-front.png"),fixture);
   const layout=buildDielineLayout({templateId,dimensions,boardThickness,bleedMm});
   const mode=process.env.PRESS_INPUT_MODE || "faces";
+  const exportTimeout=corrugated && mode!=="faces" ? 15*60_000 : 5*60_000;
   await page.locator(".step-list button").filter({hasText:"印刷图"}).click();
   if (mode==="faces") {
     await page.locator(".face-tile").filter({hasText:"正面"}).click();
@@ -116,18 +117,28 @@ try {
   const interval=setInterval(()=>{minimumAvailable=Math.min(minimumAvailable,os.freemem());},250);
   try {
     const dest=path.join(output,templateId+"-press.zip");
-    const transfer=desktop ? desktop.evaluate(({BrowserWindow},target)=>new Promise((resolve,reject)=>{
+    const transfer=desktop ? desktop.evaluate(({BrowserWindow},{target,timeout})=>new Promise((resolve,reject)=>{
       const session=BrowserWindow.getAllWindows()[0].webContents.session;
-      const timer=setTimeout(()=>{session.removeListener("will-download",save);reject(Error("download timed out"));},5*60_000);
+      const timer=setTimeout(()=>{session.removeListener("will-download",save);reject(Error("download timed out"));},timeout);
       function save(_ev,item){item.setSavePath(target);item.once("done",(_e,state)=>{clearTimeout(timer);state==="completed"?resolve(null):reject(Error(state));});}
       session.once("will-download",save);
-    }),dest) : page.waitForEvent("download",{timeout:5*60_000});
+    }),{target:dest,timeout:exportTimeout}) : page.waitForEvent("download",{timeout:exportTimeout});
     const failed=page.waitForEvent("crash",{timeout:15*60_000}).then(()=>{throw Error("Renderer process crashed");});
     transfer.catch(()=>{});failed.catch(()=>{});
     await page.locator(".export-menu-list").getByRole("button",{name:/商业印刷交付包/}).click();
     console.log("Export started",new Date().toISOString());
+    await page.evaluate(()=>{
+      globalThis.exportSamples=[];
+      const progress=document.querySelector(".export-progress");
+      if(!progress) return;
+      new MutationObserver(()=>{
+        const value=progress.querySelector("progress")?.value;
+        if(value!==undefined && globalThis.exportSamples.at(-1)?.percent!==value)
+          globalThis.exportSamples.push({percent:value,time:new Date().toISOString()});
+      }).observe(progress,{attributes:true,subtree:true,childList:true,characterData:true});
+    });
     const warning=page.locator('.export-progress[data-export-state="failed"]');
-    const rejected=warning.waitFor({state:"visible",timeout:5*60_000}).then(async()=>{throw Error(await warning.innerText());});
+    const rejected=warning.waitFor({state:"visible",timeout:exportTimeout}).then(async()=>{throw Error(await warning.innerText());});
     rejected.catch(()=>{});
     const download=await Promise.race([transfer,failed,rejected]);
     if(download) await download.saveAs(dest);
@@ -136,7 +147,9 @@ try {
     const result={elapsedSeconds:(Date.now()-started)/1000,bytes:(await fs.stat(dest)).size,
       machineTotalMiB:Math.round(os.totalmem()/1048576),availableAtStartMiB:Math.round(freeAtStart/1048576),
       lowestObservedAvailableMiB:Math.round(minimumAvailable/1048576),browser:desktop?await desktop.evaluate(()=>process.versions.chrome):browser.version(),
-      executable:process.env.PRESS_EXE||null,mode,sourceFacePixels,blocked,reopenedDpi,pageErrors:errors};
+      executable:process.env.PRESS_EXE||null,mode,sourceFacePixels:mode==="faces" ? sourceFacePixels : null,
+      sheetSource:mode==="faces" ? null : process.env.PRESS_SHEET_JPG,blocked,reopenedDpi,pageErrors:errors};
+    await fs.writeFile(path.join(output,"observed-progress.json"),JSON.stringify(await page.evaluate(()=>globalThis.exportSamples),null,2));
     await fs.writeFile(path.join(output,"actual-export.json"),JSON.stringify(result,null,2));
     console.log(JSON.stringify(result));
   } finally {clearInterval(interval);}
