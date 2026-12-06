@@ -1,8 +1,8 @@
 import { getFaceSizeMm, getFaceSlots, getLidSkirtSlots, layoutSignature } from "../domain/dieline-engine.js";
 import { loadHtmlImage } from "./press-artwork.js";
+import { getPressDpi } from "../domain/press-resolution.js";
 
 const faceNames = { front: "正面", back: "背面", top: "顶面", bottom: "底面", left: "左侧", right: "右侧" };
-const minimumDpi = 300;
 
 async function readPixels(layer, label) {
   const image = await loadHtmlImage(layer.url);
@@ -14,9 +14,9 @@ async function readPixels(layer, label) {
   };
 }
 
-function checkDpi(dpi, label) {
+function checkDpi(dpi, label, minimumDpi) {
   if (!Number.isFinite(dpi) || dpi + 1e-7 < minimumDpi) {
-    throw new Error(label + "有效分辨率为 " + Math.floor(dpi) + " DPI。请换用更高分辨率原稿或缩小画面，生产输出要求至少 300 DPI。");
+    throw new Error(label + "有效分辨率为 " + Math.floor(dpi) + " DPI。请换用更高分辨率原稿或缩小画面，本单生产输出要求至少 " + minimumDpi + " DPI。");
   }
 }
 
@@ -38,7 +38,8 @@ function placedDpi(layer, pixels, face, slot) {
     (quarter ? xDensity : yDensity) * face.height * (slot.region.v1 - slot.region.v0) / panelH);
 }
 
-export async function assertPressArtworkResolution(layout, { textures, sheetArtworkUrl, sheetArtworkSignature }) {
+export async function assertPressArtworkResolution(layout, { textures, sheetArtworkUrl, sheetArtworkSignature, pressDpi }) {
+  const minimumDpi = getPressDpi(layout.templateId, pressDpi);
   if (sheetArtworkUrl && sheetArtworkSignature && sheetArtworkSignature !== layoutSignature(layout)) {
     throw new Error("整版印刷稿与当前刀模不匹配。请用当前尺寸重新对齐整版图，或清除整版图后使用六面贴图。");
   }
@@ -50,7 +51,7 @@ export async function assertPressArtworkResolution(layout, { textures, sheetArtw
     const height = aligned ? layout.sheetHeight : layout.contentHeight + 2 * layout.bleedMm;
     const sourceLimits = Object.values(textures).map(layer => layer?.sheetSourceDpi).filter(v => v > 0);
     const dpi = Math.min(25.4 * px.w / width, 25.4 * px.h / height, ...sourceLimits);
-    checkDpi(dpi, "整版印刷稿");
+    checkDpi(dpi, "整版印刷稿", minimumDpi);
     results.sheet = Math.floor(dpi);
   }
   for (const [id, slots] of Object.entries(getFaceSlots(layout))) {
@@ -59,7 +60,7 @@ export async function assertPressArtworkResolution(layout, { textures, sheetArtw
     const px = await readPixels(layer, faceNames[id]);
     const face = getFaceSizeMm(layout, id);
     const dpi = Math.min(...slots.map(slot => placedDpi(layer, px, face, slot)));
-    checkDpi(dpi, faceNames[id]);
+    checkDpi(dpi, faceNames[id], minimumDpi);
     results[id] = Math.floor(dpi);
   }
   for (const {face, size} of getLidSkirtSlots(layout)) {
@@ -68,7 +69,7 @@ export async function assertPressArtworkResolution(layout, { textures, sheetArtw
     const px = await readPixels(skirt, "盖裙");
     const dpi = Math.min(25.4 * px.sourceW / size.width, 25.4 * px.sourceH / size.height,
       Number(textures[face].sheetSourceDpi) || Infinity);
-    checkDpi(dpi, faceNames[face] + "盖裙");
+    checkDpi(dpi, faceNames[face] + "盖裙", minimumDpi);
     results[face + "Skirt"] = Math.floor(dpi);
   }
   return results;

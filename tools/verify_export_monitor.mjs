@@ -26,7 +26,6 @@ if (packaged) {
   }
 }
 const downloads = path.join(profile, "downloads");
-const fixturePath = path.join(profile, "project.json");
 const logPath = path.join(profile, "logs/export-diagnostics.jsonl");
 await Promise.all([fs.mkdir(downloads), fs.mkdir(evidence, {recursive: true})]);
 const report = { runtime: packaged ? "packaged Electron" : "Electron with production dist", executable:requestedExecutable, isolatedProfile: profile, sessions: 0, cases: [] };
@@ -42,8 +41,8 @@ async function launch() {
   page = await app.firstWindow();
   const actual = await app.evaluate(({app}) => app.getPath("userData"));
   assert.equal(path.resolve(actual).toLowerCase(), profile.toLowerCase(), "Refuse to access a real project library");
-  await app.evaluate(({dialog, BrowserWindow, shell}, {downloads, fixturePath}) => {
-    dialog.showOpenDialog = async () => ({canceled:false, filePaths:[fixturePath]});
+  await app.evaluate(({dialog, BrowserWindow, shell}, downloads) => {
+    dialog.showOpenDialog = async () => ({canceled:false,filePaths:[globalThis.__exportMonitorNative.fixturePath]});
     globalThis.__exportMonitorNative = {downloads:[], reveal:[]};
     const trace = globalThis.__exportMonitorNative;
     // Use a fixed destination instead of showing a native file picker. Electron still handles writes and completion.
@@ -63,7 +62,7 @@ async function launch() {
     });
     const show = shell.showItemInFolder.bind(shell);
     shell.showItemInFolder = file => {trace.reveal.push(file); return show(file);};
-  }, {downloads, fixturePath});
+  }, downloads);
   page.setDefaultTimeout(20000);
   page.on("pageerror", e => errors.push(e.message));
   page.on("dialog", dialog => dialog.accept());
@@ -103,10 +102,12 @@ async function importProject(name, pixels) {
     ctx.fillStyle="#000000"; ctx.font="bold " + Math.max(12, pixels/9) + "px sans-serif";ctx.fillText("PRESS 100",pixels*.12,pixels*.53);
     return canvas.toDataURL();
   },pixels);
-  await fs.writeFile(fixturePath, JSON.stringify({name,id:"monitor-fixture", dimensions:{length:80,width:52,height:34},
+  const fixturePath=path.join(profile,name+".json");
+  await fs.writeFile(fixturePath, JSON.stringify({name,id:name, dimensions:{length:80,width:52,height:34},
     boxType:"foldingCarton",dielineTemplate:"tuck-straight",boardThickness:.4,dimMode:"mfg",boardFillColor:"#f18c2b",
     textures:{front:{name:"press.png",url:data,pixelWidth:pixels,pixelHeight:pixels,scale:1,fit:"cover"}},
     craftLayers:{},exportColor:{mode:"cmyk",tacLimit:300},printSettings:{bleedMm:3},stageView:"split",renderSettings:{}}));
+  await app.evaluate((_electron,file)=>{globalThis.__exportMonitorNative.fixturePath=file;},fixturePath);
   await page.locator(".step-list button").filter({hasText:"项目"}).first().click();
   await page.getByRole("button",{name:"导入项目 JSON"}).click();
   await page.waitForFunction(name => [...document.querySelectorAll("input")].some(el=>el.value===name),name);

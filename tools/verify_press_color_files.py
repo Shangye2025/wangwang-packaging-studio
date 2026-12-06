@@ -90,3 +90,47 @@ report={"result":"PASS","profile":ImageCms.getProfileDescription(profile_cmyk).s
         "max_swatch_TAC_pct":float(total.max())*100/255,"color_patches":patches}
 (out / "color-acceptance.json").write_text(json.dumps(report,indent=2),encoding="utf8")
 print(json.dumps({k:v for k,v in report.items() if k!="color_patches"},ensure_ascii=False))
+
+# The dark-type controls are sampled from real production plates using a JPEG
+# texture, both with and without black protection. Unpack the PDF image strips
+# independently and compare every pixel with the companion TIFF.
+controls=json.loads((out/"neutral-probes.json").read_text(encoding="utf8"))
+proofs={}
+for setting in ["on","off"]:
+    sheet=PdfReader(out/("neutral-"+setting+".pdf")).pages[0]
+    images=sheet["/Resources"]["/XObject"]
+    bands=[]
+    for operands, op in sheet.get_contents().operations:
+        if op != b"Do": continue
+        band=images[operands[0]]
+        assert band["/ColorSpace"]=="/DeviceCMYK"
+        bands.append(np.frombuffer(band.get_data(),np.uint8).reshape(int(band["/Height"]),int(band["/Width"]),4))
+    plate=np.concatenate(bands)
+    tif=Image.open(out/("neutral-"+setting+".tif"))
+    assert tif.info["icc_profile"]==icc and np.array_equal(plate,np.array(tif))
+    assert int(plate.sum(axis=2).max())<=765
+    h,w=plate.shape[:2]
+    proofs[setting]=[plate[int(p["v"]*h),int(p["u"]*w)].tolist() for p in controls["probes"]]
+    thumb=tif.copy()
+    thumb.thumbnail((1000,1000))
+    ImageCms.profileToProfile(thumb,profile_cmyk,rgb_profile,renderingIntent=1,outputMode="RGB").save(out/("neutral-"+setting+"-proof.png"))
+
+for i in (0,1):
+    assert controls["direct"][i]["on"][:3]==[0,0,0] and sum(controls["direct"][i]["off"][:3])>0
+    assert controls["direct"][i]["vector"]==controls["direct"][i]["off"]
+for i in (0,1,8):
+    assert proofs["on"][i][:3]==[0,0,0] and proofs["on"][i][3]>225
+    assert sum(proofs["off"][i][:3])>0
+for i in (3,4,5):
+    assert proofs["on"][i]==proofs["off"][i] and controls["direct"][i]["on"]==controls["direct"][i]["off"]
+assert proofs["on"][6]==[0,0,0,255] and proofs["on"][7][:3]==[0,0,0]
+for ramp in ("toneRamp","chromaRamp"):
+    levels=[sum(p["on"][:3])/sum(p["off"][:3]) for p in controls[ramp]]
+    assert levels[0]==0 and levels[-1]==1
+    assert all(-.005<=b-a<.15 for a,b in zip(levels,levels[1:])),levels
+neutral_report={"jpeg": [{"sRGB":p["decoded"],"protected":on,"ICC":off} for p,on,off in
+                         zip(controls["probes"],proofs["on"],proofs["off"])],
+                "design_sRGB":controls["direct"],"transition_checks":["tone 40–72","channel spread 8–20"],
+                "PDF_TIFF_pixel_match":True,"TAC_limit_percent":300}
+(out/"neutral-verified.json").write_text(json.dumps(neutral_report,indent=2),encoding="utf8")
+print("PASS JPEG neutral type, chromatic controls, protected/ICC comparison, gradual transition, PDF/TIFF byte parity")

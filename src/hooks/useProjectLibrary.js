@@ -10,13 +10,11 @@ export function useProjectLibrary({
   previewApi,
   pngExportOptions,
   beginProjectSave,
-  loadProject,
+  openInWorkspace, onRename, onRemove,
   setProjects,
   activeProjectId,
-  setActiveProjectId,
   setProjectName,
   resetProjectState,
-  setIsDirty,
   pushToast,
 }) {
   const api = desktopApi?.projectLibrary;
@@ -91,9 +89,8 @@ export function useProjectLibrary({
     if (!api) return;
     return run("正在打开项目", async () => {
       const stored = unwrap(await api.read(projectId));
-      const opened = loadProject(stored.project);
+      const opened = await openInWorkspace(stored.project);
       if (!opened) return null;
-      setActiveProjectId(stored.project.id);
       pushToast("项目已打开");
       return stored.project;
     });
@@ -121,6 +118,7 @@ export function useProjectLibrary({
     return run("正在重命名", async () => {
       unwrap(await api.rename(projectId, name));
       if (projectId === activeProjectId) setProjectName(name);
+      onRename?.(projectId, name);
       await refresh();
       pushToast("项目已重命名");
     });
@@ -130,6 +128,7 @@ export function useProjectLibrary({
     return run("正在移入回收站", async () => {
       unwrap(await api.trash(projectId));
       if (projectId === activeProjectId) resetProjectState();
+      onRemove?.(projectId);
       await refresh();
       pushToast("项目已移入回收站");
     });
@@ -168,9 +167,7 @@ export function useProjectLibrary({
   async function restoreVersion(projectId, versionId, asNew = false) {
     return run("正在恢复版本", async () => {
       const saved = unwrap(await api.restoreVersion(projectId, versionId, { asNew }));
-      loadProject(saved.project, true);
-      setActiveProjectId(saved.project.id);
-      setIsDirty(false);
+      await openInWorkspace(saved.project, {replace:!asNew, ui:{workspaceView:"design"}});
       await refresh();
       await loadVersions(saved.project.id);
       pushToast(asNew ? "历史版本已恢复为新项目" : "已恢复到所选版本");

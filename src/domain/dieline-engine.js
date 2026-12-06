@@ -1,5 +1,6 @@
 import ClipperLib from "clipper-lib";
 import { DxfWriter, Units, point3d } from "@tarikjabiri/dxf";
+import { mailerEarWidth, mailerRimDepth, tuckDepth, tuckProfile } from "./tuck-profile.js";
 
 /**
  * Production-grade 2D dieline layout engine for 8 Chinese packaging industry templates:
@@ -124,10 +125,13 @@ export function computeDimensionTriple({
   const isMailer = templateId === "mailer-0427";
   const innerDeltaL = isMailer ? t * 4 : t * 1.5;
   const innerDeltaW = isMailer ? t * 1.5 : t * 1.5;
-  const innerDeltaH = isMailer ? t * 1.5 : t * 1.5;
+  // An 0201 has an outer and an inner flap at each end. From the outer
+  // flap's score centre, 0.5t faces out and 1.5t faces the usable cavity.
+  const isRsc = templateId === "rsc-0201";
+  const innerDeltaH = isRsc ? t * 3 : t * 1.5;
   const outerDeltaL = isMailer ? t * 1.0 : t * 1.0;
   const outerDeltaW = isMailer ? t * 1.5 : t * 1.0;
-  const outerDeltaH = isMailer ? t * 1.0 : t * 1.5;
+  const outerDeltaH = (isMailer || isRsc) ? t : t * 1.5;
 
   let mfg;
   if (dimMode === "inner") {
@@ -423,8 +427,17 @@ export function buildDielineLayout({
   const dimensionLines = [];
 
   const glueW = clamp(Math.round(Math.min(W * 0.45, 22)), 12, 24);
-  const tuckH = clamp(Math.round(Math.min(W * 0.42, 24)), 12, 28);
+  const tuckH = tuckDepth(W, H, false, t);
   const dustH = clamp(Math.round(Math.min(L * 0.35, W * 0.72, 46)), 14, 52);
+
+  function insertionPanel(id, label, coverX, hingeY, depth, direction, profile = tuckProfile(L, depth, t)) {
+    const x = coverX + profile.inset;
+    return {
+      id, label, faceId: null, role: "tuck", x, y: Math.min(hingeY, hingeY + direction * depth),
+      width: profile.width, height: depth,
+      polygon: profile.points.map(([px, py]) => [x + px, hingeY + direction * py]),
+    };
+  }
 
   if (template.id === "mailer-0427" && includeFlaps) {
     // Authentic FEFCO 0427 Roll-End Front Tuck Mailer (matches the reference screenshot!):
@@ -435,13 +448,12 @@ export function buildDielineLayout({
     //   [Bottom (L x W)] with Left & Right Double-Wall Side Panels (outer H + roll thickness + inner H + lock tabs) + lock slots
     //   [Front Wall (L x H) + Left/Right Front Dust Tabs]
     //   [Front Roll-In Rim (L x H*0.48)]
-    const lidTuckH = clamp(Math.round(H * 0.52), 16, 36);
-    const earW = clamp(Math.round(Math.min(H * 0.55, W * 0.2)), 14, 34);
+    const lidTuckH = tuckDepth(W, H, true, t);
     const wingW = clamp(Math.round(H * 0.68), 16, Math.max(20, H));
     const doubleRollW = roundMm(Math.max(3, t * 2.4));
     const innerSideW = roundMm(Math.max(16, H - t * 1.2));
     const frontDustW = clamp(Math.round(H * 0.72), 18, Math.max(22, H));
-    const frontRimH = clamp(Math.round(H * 0.45), 14, 30);
+    const frontRimH = mailerRimDepth(H);
 
     const cx = 0;
     const yLidTuck = 0;
@@ -451,12 +463,20 @@ export function buildDielineLayout({
     const yFront = yBottom + W;
     const yFrontRim = yFront + H;
 
-    // Lid tuck + rounded side lock ears
-    panels.push(
-      { id: "lid-tuck", faceId: null, role: "tuck", label: "前插舌", x: cx, y: yLidTuck, width: L, height: lidTuckH, polygon: roundedTuckPoly(cx, yLidTuck, L, lidTuckH, -1) },
-      { id: "lid-ear-left", faceId: null, role: "tuck", label: "插舌耳", x: cx - earW, y: yLidTuck, width: earW, height: lidTuckH, polygon: mailerLidEarPoly(cx - earW, yLidTuck, earW, lidTuckH, "left") },
-      { id: "lid-ear-right", faceId: null, role: "tuck", label: "插舌耳", x: cx + L, y: yLidTuck, width: earW, height: lidTuckH, polygon: mailerLidEarPoly(cx + L, yLidTuck, earW, lidTuckH, "right") },
-    );
+    const lidProfile = tuckProfile(L, lidTuckH, t, true);
+    const earW = mailerEarWidth(W, H, lidProfile.width);
+    const lidTuck = insertionPanel("lid-tuck", "前插舌", cx, yTop, lidTuckH, -1, lidProfile);
+    panels.push(lidTuck);
+    // Hinge each ear along the straight edge only, clear of both shoulder and tip.
+    const earY = lidTuck.y + lidProfile.tip;
+    const earH = roundMm(lidTuckH - lidProfile.tip - lidProfile.shoulder);
+    for (const side of ["left", "right"]) {
+      const x = side === "left" ? lidTuck.x - earW : lidTuck.x + lidTuck.width;
+      panels.push({
+        id: "lid-ear-" + side, faceId: null, role: "tuck", label: "插舌耳", x, y: earY,
+        width: earW, height: earH, polygon: mailerLidEarPoly(x, earY, earW, earH, side),
+      });
+    }
 
     // Top lid + side tuck dust wings
     // NOTE: the lid's far edge (tuck side) folds to the FRONT of the closed box, so the top artwork
@@ -515,7 +535,7 @@ export function buildDielineLayout({
       { id: "front", faceId: "front", role: "wall", label: "正面（前墙）", x: cx, y: yFront, width: L, height: H, artworkRotate: 180, polygon: rectPoly(cx, yFront, L, H) },
       { id: "front-tab-left", faceId: null, role: "dust", label: "前防尘耳", x: cx - frontDustW, y: yFront, width: frontDustW, height: H, polygon: rectPoly(cx - frontDustW, yFront, frontDustW, H) },
       { id: "front-tab-right", faceId: null, role: "dust", label: "前防尘耳", x: cx + L, y: yFront, width: frontDustW, height: H, polygon: rectPoly(cx + L, yFront, frontDustW, H) },
-      { id: "front-rim", faceId: null, role: "tuck", label: "前内折舌", x: cx, y: yFrontRim, width: L, height: frontRimH, polygon: roundedTuckPoly(cx, yFrontRim, L, frontRimH, 1) },
+      insertionPanel("front-rim", "前内折舌", cx, yFrontRim, frontRimH, 1, tuckProfile(L, frontRimH, t, true)),
     );
 
     dimensionLines.push(
@@ -643,11 +663,11 @@ export function buildDielineLayout({
       panels.push(
         { id: "glue", faceId: null, role: "glue", label: "糊口", x: glueX, y: bodyY, width: glueW, height: H, polygon: glueTabPoly(glueX, bodyY, glueW, H) },
         { id: "top", faceId: "top", role: "top", label: "顶面", x: frontX, y: bodyY - W, width: L, height: W, polygon: rectPoly(frontX, bodyY - W, L, W) },
-        { id: "top-tuck", faceId: null, role: "tuck", label: "顶插舌", x: frontX, y: bodyY - W - tuckH, width: L, height: tuckH, polygon: roundedTuckPoly(frontX, bodyY - W - tuckH, L, tuckH, -1) },
+        insertionPanel("top-tuck", "顶插舌", frontX, bodyY - W, tuckH, -1),
         { id: "top-dust-r", faceId: null, role: "dust", label: "防尘翼", x: rightX, y: bodyY - dustH, width: W, height: dustH, polygon: dustFlapPoly(rightX, bodyY - dustH, W, dustH, -1) },
         { id: "top-dust-l", faceId: null, role: "dust", label: "防尘翼", x: leftX, y: bodyY - dustH, width: W, height: dustH, polygon: dustFlapPoly(leftX, bodyY - dustH, W, dustH, -1) },
         { id: "bottom", faceId: "bottom", role: "bottom", label: "底面（反插）", x: backX, y: bodyY + H, width: L, height: W, artworkRotate: 180, polygon: rectPoly(backX, bodyY + H, L, W) },
-        { id: "bot-tuck", faceId: null, role: "tuck", label: "底插舌", x: backX, y: bodyY + H + W, width: L, height: tuckH, polygon: roundedTuckPoly(backX, bodyY + H + W, L, tuckH, 1) },
+        insertionPanel("bot-tuck", "底插舌", backX, bodyY + H + W, tuckH, 1),
         { id: "bot-dust-r", faceId: null, role: "dust", label: "防尘翼", x: rightX, y: bodyY + H, width: W, height: dustH, polygon: dustFlapPoly(rightX, bodyY + H, W, dustH, 1) },
         { id: "bot-dust-l", faceId: null, role: "dust", label: "防尘翼", x: leftX, y: bodyY + H, width: W, height: dustH, polygon: dustFlapPoly(leftX, bodyY + H, W, dustH, 1) },
       );
@@ -657,7 +677,7 @@ export function buildDielineLayout({
       panels.push(
         { id: "glue", faceId: null, role: "glue", label: "糊口", x: glueX, y: bodyY, width: glueW, height: H, polygon: glueTabPoly(glueX, bodyY, glueW, H) },
         { id: "top", faceId: "top", role: "top", label: "顶面", x: frontX, y: bodyY - W, width: L, height: W, polygon: rectPoly(frontX, bodyY - W, L, W) },
-        { id: "top-tuck", faceId: null, role: "tuck", label: "顶插舌", x: frontX, y: bodyY - W - tuckH, width: L, height: tuckH, polygon: roundedTuckPoly(frontX, bodyY - W - tuckH, L, tuckH, -1) },
+        insertionPanel("top-tuck", "顶插舌", frontX, bodyY - W, tuckH, -1),
         { id: "top-dust-r", faceId: null, role: "dust", label: "防尘翼", x: rightX, y: bodyY - dustH, width: W, height: dustH, polygon: dustFlapPoly(rightX, bodyY - dustH, W, dustH, -1) },
         { id: "top-dust-l", faceId: null, role: "dust", label: "防尘翼", x: leftX, y: bodyY - dustH, width: W, height: dustH, polygon: dustFlapPoly(leftX, bodyY - dustH, W, dustH, -1) },
         { id: "bottom", faceId: "bottom", role: "bottom", label: "底面（自锁主片）", x: frontX, y: bodyY + H, width: L, height: lockH, polygon: autoLockMajorPoly(frontX, bodyY + H, L, lockH) },
@@ -677,11 +697,11 @@ export function buildDielineLayout({
       panels.push(
         { id: "glue", faceId: null, role: "glue", label: "糊口", x: glueX, y: bodyY, width: glueW, height: H, polygon: glueTabPoly(glueX, bodyY, glueW, H) },
         { id: "top", faceId: "top", role: "top", label: "顶面", x: frontX, y: bodyY - W, width: L, height: W, polygon: rectPoly(frontX, bodyY - W, L, W) },
-        { id: "top-tuck", faceId: null, role: "tuck", label: "顶插舌", x: frontX, y: bodyY - W - tuckH, width: L, height: tuckH, polygon: roundedTuckPoly(frontX, bodyY - W - tuckH, L, tuckH, -1) },
+        insertionPanel("top-tuck", "顶插舌", frontX, bodyY - W, tuckH, -1),
         { id: "top-dust-r", faceId: null, role: "dust", label: "防尘翼", x: rightX, y: bodyY - dustH, width: W, height: dustH, polygon: dustFlapPoly(rightX, bodyY - dustH, W, dustH, -1) },
         { id: "top-dust-l", faceId: null, role: "dust", label: "防尘翼", x: leftX, y: bodyY - dustH, width: W, height: dustH, polygon: dustFlapPoly(leftX, bodyY - dustH, W, dustH, -1) },
         { id: "bottom", faceId: "bottom", role: "bottom", label: "底面", x: frontX, y: bodyY + H, width: L, height: W, polygon: rectPoly(frontX, bodyY + H, L, W) },
-        { id: "bot-tuck", faceId: null, role: "tuck", label: "底插舌", x: frontX, y: bodyY + H + W, width: L, height: tuckH, polygon: roundedTuckPoly(frontX, bodyY + H + W, L, tuckH, 1) },
+        insertionPanel("bot-tuck", "底插舌", frontX, bodyY + H + W, tuckH, 1),
         { id: "bot-dust-r", faceId: null, role: "dust", label: "防尘翼", x: rightX, y: bodyY + H, width: W, height: dustH, polygon: dustFlapPoly(rightX, bodyY + H, W, dustH, 1) },
         { id: "bot-dust-l", faceId: null, role: "dust", label: "防尘翼", x: leftX, y: bodyY + H, width: W, height: dustH, polygon: dustFlapPoly(leftX, bodyY + H, W, dustH, 1) },
       );
@@ -912,7 +932,13 @@ export function getLidSkirtSlots(layout) {
 export function layoutSignature(layout) {
   const d = layout.dimensions;
   const signature = [layout.templateId, d.length, d.width, d.height, layout.boardThickness, layout.includeFlaps ? 1 : 0, layout.bleedMm].join("|");
-  return layout.includeFlaps && (layout.templateId === "mailer-0427" || (layout.templateId === "rsc-0201" && d.width < 32))
+  const mailer = layout.templateId === "mailer-0427";
+  const tuckCarton = ["tuck-straight", "tuck-reverse", "auto-lock-bottom", "hang-tab"].includes(layout.templateId);
+  if (layout.includeFlaps && (mailer || tuckCarton)
+      && tuckDepth(d.width, d.height, mailer, layout.boardThickness) < tuckDepth(d.width, d.height, mailer)) {
+    return signature + "|short-tuck";
+  }
+  return layout.includeFlaps && (mailer || (layout.templateId === "rsc-0201" && d.width < 32))
     ? signature + "|die2" : signature;
 }
 
@@ -946,7 +972,8 @@ export function generateDielineDxf(layout, { includeBleed = false } = {}) {
   const cad = new DxfWriter();
   cad.setUnits(Units.Millimeters);
   cad.addLayer("CUT", 1, "Continuous");
-  cad.addLayer("FOLD", 3, "Continuous");
+  cad.addLType("DASHED", "Crease: 3 mm dash, 1.5 mm gap", [3, -1.5]);
+  cad.addLayer("FOLD", 3, "DASHED");
   if (includeBleed) cad.addLayer("BLEED", 6, "Continuous");
   const point = (x, y) => point3d(roundMm(x - frame.x), roundMm(frame.y + frame.height - y), 0);
   const path = (layerName, points) => {

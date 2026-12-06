@@ -1,4 +1,5 @@
 import { buildDielineLayout, buildDielineSvgString } from "./dieline-engine.js";
+import { getPressDpi } from "./press-resolution.js";
 
 const PRESETS = {
   "gift-small": { length: 160, width: 120, height: 60 },
@@ -30,7 +31,8 @@ function faceSize(faceId, dimensions) {
   return [dimensions.length, dimensions.width];
 }
 
-export function evaluatePrintPreflight({ dimensions, textures = {}, bleedMm = 3, safeMm = 5 }) {
+export function evaluatePrintPreflight({ dimensions, textures = {}, bleedMm = 3, safeMm = 5, templateId, pressDpi }) {
+  const minimumDpi = getPressDpi(templateId, pressDpi);
   const faces = {};
   for (const faceId of ["top", "front", "right", "left", "back", "bottom"]) {
     const layer = textures[faceId];
@@ -47,9 +49,9 @@ export function evaluatePrintPreflight({ dimensions, textures = {}, bleedMm = 3,
     const horizontal = Math.min(layer.pixelWidth, layer.sourcePixelWidth || Infinity) * 25.4 / widthMm;
     const vertical = Math.min(layer.pixelHeight, layer.sourcePixelHeight || Infinity) * 25.4 / heightMm;
     const dpi = (layer.fit === "contain" ? Math.max(horizontal, vertical) : Math.min(horizontal, vertical)) / (Number(layer.scale) || 1);
-    faces[faceId] = { dpi: Math.floor(dpi + 1e-7), state: dpi >= 300 ? "good" : dpi >= 150 ? "warning" : "low" };
+    faces[faceId] = { dpi: Math.floor(dpi + 1e-7), state: dpi + 1e-7 >= minimumDpi ? "good" : dpi >= 150 ? "warning" : "low" };
   }
-  return { faces, bleedMm, safeMm, colorMode: "RGB-preview" };
+  return { faces, bleedMm, safeMm, pressDpi: minimumDpi, colorMode: "RGB-preview" };
 }
 
 export function createDielineSvg({ boxType = "foldingCarton", dimensions, bleedMm = 3, safeMm = 5, includeFlaps = true, artworkDataUrl = "", includeDimensions = true }) {

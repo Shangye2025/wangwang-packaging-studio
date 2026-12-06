@@ -88,7 +88,25 @@ export async function cmykTiffToSrgb(bytes, embeddedIcc) {
   }
 }
 
-export async function separatePressRgba(rgba, width, height, settings) {
+// In the darkest sRGB tones JPEG noise can put otherwise neutral letters on four
+// plates. Fade protection in both brightness and chroma to avoid a hard contour.
+function fadeToZero(value, full, none) {
+  const t = Math.max(0, Math.min(1, (value - full) / (none - full)));
+  return 1 - t * t * (3 - 2 * t);
+}
+
+function protectDarkNeutral(bytes, offset, r, g, b, neutralK) {
+  const peak = Math.max(r, g, b);
+  if (peak >= 72) return;
+  const spread = peak - Math.min(r, g, b);
+  if (spread >= 20) return;
+  const weight = fadeToZero(peak, 40, 72) * fadeToZero(spread, 8, 20);
+  const tone = Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b);
+  for (let c = 0; c < 3; c++) bytes[offset + c] = Math.round(bytes[offset + c] * (1 - weight));
+  bytes[offset + 3] = Math.round(bytes[offset + 3] * (1 - weight) + neutralK[tone] * weight);
+}
+
+export async function separatePressRgba(rgba, width, height, settings, { raster = true } = {}) {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || rgba.length !== width * height * 4) {
     throw new Error("印刷稿的像素尺寸与输入数据不符");
   }
@@ -127,6 +145,7 @@ export async function separatePressRgba(rgba, width, height, settings) {
         converted[i + 3] = r === 255 ? 0 : r === 0 ? 255 : engine.neutralK[r];
         continue;
       }
+      if (raster && cfg.pureBlackInk) protectDarkNeutral(converted, i, r, g, b, engine.neutralK);
       const cmy = converted[i] + converted[i + 1] + converted[i + 2];
       const budget = maxSum - converted[i + 3];
       if (cmy > budget) {

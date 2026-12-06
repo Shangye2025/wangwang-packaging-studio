@@ -15,6 +15,7 @@ import {
 } from "../utils/color-profile.js";
 
 export function ExportInspector({
+  pressDpi = 300,
   monitor,
   exportSize,
   customExportSize,
@@ -98,7 +99,9 @@ export function ExportInspector({
       </div>
       <div className="export-group">
         <div className="export-group-head"><strong>印厂交付</strong><span>ISO Coated v2 300%</span></div>
-        <p className="color-mode-note">含无刀线四色 PDF、带裁切角线和套准标的 PDF、四色 TIFF、独立矢量刀模、套位核对稿与 3D 参考图。原图有效分辨率至少 300 DPI。</p>
+        {preflight?.warnings.filter(issue => ["thick-board-bleed", "no-safe-margin", "narrow-safe-margin"].includes(issue.id))
+          .map(issue => <p key={issue.id} className="hint-note warning-note">{issue.message}</p>)}
+        <p className="color-mode-note">含无刀线四色 PDF、带裁切角线和套准标的 PDF、四色 TIFF、独立矢量刀模、套位核对稿与 3D 参考图。当前栅格输出为 {pressDpi} DPI，原图有效分辨率至少 {pressDpi} DPI。</p>
         {craftCount > 0 && <label><input type="checkbox" checked={separateFinishing} onChange={event => setSeparateFinishing(event.target.checked)} />仅交四色与刀模，烫印或光油工艺版另交</label>}
         <button className="primary-action full" type="button" disabled={busy} onClick={() => onExportPressZip({separateFinishing})}>导出商业印刷交付包 ZIP</button>
         <button className="full" type="button" disabled={busy} onClick={() => onExportOutlined({separateFinishing})}>导出转曲印刷版 ZIP</button>
@@ -200,7 +203,7 @@ export function ExportInspector({
                   checked={colorCfg.pureBlackInk}
                   onChange={(event) => patchColor({ pureBlackInk: event.target.checked })}
                 />
-                <span>纯黑文字/角线单黑保真（K100 防四色重影）</span>
+                <span>位图单黑保护（灰阶与暗中性文字使用 K 版）</span>
               </label>
               <label>
                 <input

@@ -1,5 +1,6 @@
 import { FACE_IDS, getFaceSizeMm, getFaceSlots, getLidSkirtSlots, layoutSignature } from "../domain/dieline-engine.js";
 import { decodeImageFile } from "./image-decoder.js";
+import { getPressDpi } from "../domain/press-resolution.js";
 
 const MAX_SOURCE_EDGE = 16384;
 const MAX_SOURCE_AREA = 150_000_000;
@@ -37,9 +38,14 @@ function sourceSize(source) {
   };
 }
 
-function assertSheetCapacity(w, h) {
-  if (!Number.isFinite(w * h) || w > MAX_SOURCE_EDGE || h > MAX_SOURCE_EDGE || w * h > MAX_SOURCE_AREA) {
-    throw new Error("整版稿超过单张处理容量（最长边 16384 像素、总量 1.5 亿像素）。请分面导入原图或分张输出。");
+function sheetEdgeLimit(dpi) {
+  return dpi === 200 ? 32767 : MAX_SOURCE_EDGE;
+}
+
+function assertSheetCapacity(w, h, dpi) {
+  const edge = sheetEdgeLimit(dpi);
+  if (!Number.isFinite(w * h) || w > edge || h > edge || w * h > MAX_SOURCE_AREA) {
+    throw new Error(`整版稿超过单张处理容量（最长边 ${edge} 像素、总量 1.5 亿像素）。请分面导入原图或分张输出。`);
   }
 }
 
@@ -109,7 +115,7 @@ async function embeddedImageDpi(page, ops) {
   return minimum;
 }
 
-async function rasterizePdf(file) {
+async function rasterizePdf(file, pressDpi) {
   // Electron loads the app from file://, where pdf.js's module Worker silently never starts.
   // Importing the worker module on the main thread registers `globalThis.pdfjsWorker`, which makes
   // pdf.js use its in-process ("fake") worker reliably — no network/worker permissions needed.
@@ -121,11 +127,17 @@ async function rasterizePdf(file) {
   try {
     const page = await doc.getPage(1);
     const base = page.getViewport({ scale: 1 });
-    // Target 300 DPI (PDF user units are 1/72 inch) while staying inside safe canvas limits.
-    const scale = 305 / 72;
+    // Keep the usual import density on small originals. Wide corrugated pages may
+    // use the selected production density with a small allowance for crop rounding.
+    const fits = dpi => {
+      const w = Math.ceil(base.width * dpi / 72), h = Math.ceil(base.height * dpi / 72);
+      return Math.max(w, h) <= sheetEdgeLimit(pressDpi) && w * h <= MAX_SOURCE_AREA;
+    };
+    const renderDpi = pressDpi === 200 && !fits(305) ? (fits(205) ? 205 : 200) : 305;
+    const scale = renderDpi / 72;
     const viewport = page.getViewport({ scale });
-    assertSheetCapacity(Math.ceil(viewport.width), Math.ceil(viewport.height));
-    const canvas = makeCanvas(viewport.width, viewport.height);
+    assertSheetCapacity(Math.ceil(viewport.width), Math.ceil(viewport.height), pressDpi);
+    const canvas = makeCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -151,21 +163,21 @@ async function rasterizePdf(file) {
  * Decodes an unfolded print sheet (JPG / PNG / WebP / TIFF / PSD / single-page PDF) into a
  * full-resolution drawable source plus a lightweight preview for the alignment dialog.
  */
-export async function decodeSheetFile(file) {
+export async function decodeSheetFile(file, pressDpi = 300) {
   if (!file) throw new Error("未选择展开图文件");
   const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
 
   let result;
   if (isPdfFile(file, head)) {
     try {
-      result = await rasterizePdf(file);
+      result = await rasterizePdf(file, pressDpi);
     } catch (error) {
       throw new Error(`PDF 解析失败：${error?.message || error}`);
     }
   } else {
     const decoded = await decodeImageFile(file);
     const img = await loadImage(decoded.url);
-    assertSheetCapacity(img.naturalWidth, img.naturalHeight);
+    assertSheetCapacity(img.naturalWidth, img.naturalHeight, pressDpi);
     result = {
       source: img,
       width: img.naturalWidth,
@@ -180,9 +192,9 @@ export async function decodeSheetFile(file) {
   return { ...result, name: file.name, previewUrl };
 }
 
-export async function decodeFaceFile(file) {
+export async function decodeFaceFile(file, pressDpi = 300) {
   if (!isPdfFile(file, new Uint8Array(await file.slice(0, 4).arrayBuffer()))) return decodeImageFile(file);
-  const page = await rasterizePdf(file);
+  const page = await rasterizePdf(file, pressDpi);
   const url = page.source.toDataURL("image/png");
   page.source.width = page.source.height = 1;
   return { url, pixelWidth: page.width, pixelHeight: page.height, convertedFrom: "PDF 第 1 页",
@@ -314,15 +326,16 @@ export function physicalPlacement(sheet, layout) {
  * uses, undoing each panel's print rotation so every texture ends up upright on the 3D box.
  * Optionally also rasterises the whole aligned sheet (flaps / glue tabs included) for 2D export.
  */
-export function splitSheetToFaces(sheet, layout, placement, { keepSheet = true } = {}) {
+export function splitSheetToFaces(sheet, layout, placement, { keepSheet = true, pressDpi } = {}) {
+  const targetDpi = getPressDpi(layout.templateId, pressDpi);
   const { width: natW, height: natH } = sourceSize(sheet.source);
   const k = natW / Math.max(1e-6, placement.w); // source pixels per sheet millimetre
   const sourceScale = Number.isFinite(sheet.dpi) && sheet.physicalWidthMm
     ? Math.min(k, sheet.dpi * sheet.physicalWidthMm / (25.4 * placement.w)) : k;
-  // For oversized input a density above the production target still provides a full
-  // 305-dpi face crop. Never silently limit a crop to a density below the source or 300 dpi.
-  const sheetScale = Math.min(k, Math.max(305 / 25.4, Math.sqrt(MAX_SOURCE_AREA / (layout.sheetWidth * layout.sheetHeight)) * .999));
-  if (keepSheet) assertSheetCapacity(Math.ceil(layout.sheetWidth * sheetScale), Math.ceil(layout.sheetHeight * sheetScale));
+  const sheetLimit = Math.min(sheetEdgeLimit(targetDpi) / Math.max(layout.sheetWidth, layout.sheetHeight),
+    Math.sqrt(MAX_SOURCE_AREA / (layout.sheetWidth * layout.sheetHeight)) * .999);
+  const sheetScale = Math.min(k, Math.max(targetDpi / 25.4, sheetLimit));
+  if (keepSheet) assertSheetCapacity(Math.ceil(layout.sheetWidth * sheetScale), Math.ceil(layout.sheetHeight * sheetScale), targetDpi);
   const slots = getFaceSlots(layout);
   const textures = {};
 
@@ -332,7 +345,7 @@ export function splitSheetToFaces(sheet, layout, placement, { keepSheet = true }
     const faceMm = getFaceSizeMm(layout, faceId);
     const faceLimit = Math.min(MAX_SOURCE_EDGE / Math.max(faceMm.width, faceMm.height), Math.sqrt(MAX_FACE_AREA / (faceMm.width * faceMm.height)) * .999);
     const pxPerMm = Math.min(k, faceLimit);
-    if (pxPerMm + 1e-6 < Math.min(k, 300 / 25.4)) {
+    if (pxPerMm + 1e-6 < Math.min(k, targetDpi / 25.4)) {
       throw new Error("单个印刷面超过原精度切分容量（4000 万像素）。请分面上传原图并使用单面导出。");
     }
     const fw = Math.max(1, Math.ceil(faceMm.width * pxPerMm));

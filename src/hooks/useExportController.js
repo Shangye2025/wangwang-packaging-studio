@@ -1,7 +1,9 @@
 import { jsPDF } from "jspdf";
 import { serializeProject } from "../domain/project-document.js";
+import { pressMarginWarnings, recommendedBleedMm } from "../domain/press-margins.js";
 import { buildEditableSourceFiles } from "../utils/editable-source.js";
 import { assertPressArtworkResolution } from "../utils/press-preflight.js";
+import { getPressDpi } from "../domain/press-resolution.js";
 import { buildDielineLayout, generateDielineDxf } from "../domain/dieline-engine.js";
 import {
   generatePrintDielinePdf,
@@ -101,6 +103,7 @@ export function useExportController({
       includeBleed: dielineOptions?.includeGuides ?? true,
       includeSafe: dielineOptions?.includeGuides ?? true,
       includeDimensions: dielineOptions?.includeDimensions ?? true,
+      pressDpi: getPressDpi(dielineTemplate, printSettings?.pressDpi),
       exportColor: colorCfg,
     };
   }
@@ -111,6 +114,13 @@ export function useExportController({
   }
 
   async function productionJob() {
+    const warnings = pressMarginWarnings(dielineTemplate, boardThickness, printSettings);
+    const invalid = warnings.find(issue => issue.id === "no-safe-margin");
+    if (invalid) throw new Error(invalid.message);
+    const narrow = warnings.find(issue => issue.id === "narrow-safe-margin");
+    if (narrow && !window.confirm(narrow.message + "\n已与印厂确认按当前安全区制版？")) {
+      throw new DOMException("已取消，可在「盒型 → 印刷参数」调整安全区。", "AbortError");
+    }
     monitor.step(4, "核对原图分辨率与刀模");
     const layout = currentDielineLayout(true);
     const opts = { ...currentDielineRenderOpts(), includeArtwork: true, includeCraftOverlay: false,
@@ -126,6 +136,7 @@ export function useExportController({
       "可编辑源文件 · " + projectName,
       "本软件：点顶栏「打开」直接选择本 ZIP，或选择解压后的 project/project.json。修改后点「保存」存入项目中心，需要交接新稿时请再次导出可编辑源文件。",
       "其他编辑器：保持目录结构，用 Illustrator 或 Inkscape 打开 editable/artwork.svg，可独立调整纸面、印图和工艺图层。",
+      "artwork.svg 通过相对路径链接素材。交接编辑时发送完整源包；交给印厂制版时请使用印厂交付的四色 PDF。",
       "originals 保存本版软件导入过的原始素材。可在对应设计软件中编辑保留的 PDF、PSD 等原件。",
       "JPG 和 PNG 中的文字是像素。历史项目仅能导出其实际保存的素材。整理完毕后，请再次生成制版交付件。",
     ].join("\r\n"))});
@@ -150,13 +161,22 @@ export function useExportController({
     monitor.step(75, "生成矢量刀模");
     const die = await generatePrintDielinePdf(layout, { ...opts, kind: "die" });
     const proof = plates.proofPdf;
+    const glue = layout.panels.some(panel => panel.role === "glue") || Boolean(layout.glueAreas?.length);
+    const film = ["亮膜", "哑光膜", "哑膜", "光膜"].includes(renderSettings.finish);
+    const finishingNotes = [`本单出血 ${layout.bleedMm} mm，安全区 ${layout.safeMm} mm，请核对关键文字及条码。`];
+    if (layout.bleedMm < recommendedBleedMm(layout.templateId, layout.boardThickness)) {
+      finishingNotes.push("此结构建议 5 mm 出血，本单沿用项目设定，请按印厂确认的公差拼版。");
+    }
+    if (glue && film) finishingNotes.push(`膜面为${renderSettings.finish}。糊口及粘接区须开窗避膜；若已覆膜，应按印厂工艺打磨处理并试粘确认，再上胶。`);
     monitor.step(80, "渲染 3D 参考图");
     const hero = await previewApi.capturePng({ ...pngExportOptions, view: "hero", background: "studio", download: false });
     if (!hero?.dataUrl) throw new Error("3D 参考图生成失败");
     const job = { project: projectName, template: layout.templateId, dimensionsMm: layout.dimensions,
       boardThicknessMm: layout.boardThickness, bleedMm: layout.bleedMm, sourceDpi,
-      outputCondition: "ISO Coated v2 300% (FOGRA39)", rasterDpiMinimum: 300, maxTac: Math.min(300, colorCfg.tacLimit),
+      outputCondition: "ISO Coated v2 300% (FOGRA39)", rasterDpiMinimum: opts.pressDpi, maxTac: Math.min(300, colorCfg.tacLimit),
+      raster: plates.raster, safeMm: layout.safeMm, finishingNotes,
       separateFinishing: finishFaces.length ? {type: renderSettings.craftType, faces: finishFaces.map(([id]) => id)} : null };
+    const rasterNote = `栅格制版目标 ${opts.pressDpi} DPI，实际 ${plates.raster.widthPx} × ${plates.raster.heightPx} 像素（${plates.raster.dpiX.toFixed(3)} × ${plates.raster.dpiY.toFixed(3)} DPI）。原图已按实际放置尺寸检查。`;
     const files = [
       { name: "print/artwork-cmyk.pdf", bytes: await blobToBytes(plates.printPdf) },
       { name: "print/artwork-cmyk-marked.pdf", bytes: await blobToBytes(plates.markedPdf) },
@@ -168,10 +188,12 @@ export function useExportController({
       { name: "job.json", bytes: textToBytes(JSON.stringify(job, null, 2)) },
       { name: "README.txt", bytes: textToBytes([
         projectName + " · 四色印刷工单", "印刷条件 ISO Coated v2 300%（FOGRA39），1:1 毫米。",
+        rasterNote,
         "print/artwork-cmyk.pdf 为无刀线净画面，含 " + layout.bleedMm + " mm 出血。需要裁切角线和套准十字时使用同目录的 marked.pdf 版本。两份择一制版。",
         "print/artwork-cmyk.tif 为同画面的四色位图。die 目录只供模切与压痕，DXF 单位毫米，按图层区分 CUT / FOLD。",
         "proof/overlay.pdf 用于套位核对，proof/3d.png 供外观参考。印刷以 print 目录中的文件为准。",
         "糊口留白。拼版时按 TrimBox 对位，保留出血。材料、模切加工公差、纸纹及机台条件请按已确认工单执行。",
+        ...finishingNotes,
         ...(finishFaces.length ? ["本单仅交四色与刀模。项目中的烫印 / 光油工艺版另交，当前包不含对应工艺版。"] : []),
       ].join("\r\n")) },
     ];
@@ -186,12 +208,14 @@ export function useExportController({
       const readme = files.find(file => file.name === "README.txt");
       readme.bytes = textToBytes([
         "项目 " + projectName + " · 免字体印刷交付",
+        rasterNote, "曲线路径按 1:1 尺寸置版。",
         result.overview.status === "raster-only" ? "此工单的源画面为像素或旧版项目预览，未检测到可还原的活字。"
           : "原稿文字已转为轮廓，原有像素图保持位图。",
         "无刀线印刷 PDF：" + (result.overview.productionFile || "print/artwork-cmyk.pdf"),
         "带裁切线及套准标记的印刷 PDF：" + (result.overview.markedProductionFile || "print/artwork-cmyk-marked.pdf"),
         "两份印刷 PDF 择一制版。纸张条件 ISO Coated v2 300%。按 TrimBox 拼版并保留至少 3 mm 出血。",
         "die 内为模切/压痕文件，proof 内为套位和 3D 参考图。转曲与原件信息见 job.json。",
+        ...finishingNotes,
         ...(finishFaces.length ? ["本单仅交四色与刀模，所用烫印或光油工艺版另交。"] : []),
       ].join("\r\n"));
     }
@@ -459,6 +483,10 @@ export function useExportController({
       });
       monitor.finish();
     } catch (error) {
+      if (error.name === "AbortError") {
+        monitor.cancel(error.message);
+        return;
+      }
       monitor.fail(error.message || String(error));
       setDesktopMessage(`${label}失败：${error.message}`);
       setActiveStep("export");

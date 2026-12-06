@@ -32,7 +32,7 @@ export function useProjectController({
   pngExportOptions,
   assetPath,
   projectHistory,
-  confirmDiscardUnsaved,
+  tabId, openTab,
   pushToast,
   projectName, setProjectName,
   boxType,
@@ -56,20 +56,15 @@ export function useProjectController({
   assistantResult, setAssistantResult,
   aiResult,
   aiSettings,
-  recoveryRecord, setRecoveryRecord,
   setDesktopMessage,
   setLastOutputFolder,
 }) {
   const [projectsHydrated, setProjectsHydrated] = useState(false);
   const [openingFile, setOpeningFile] = useState(false);
   const openingFileRef = useRef(false);
-  const confirmOpen = useRef(confirmDiscardUnsaved);
-  confirmOpen.current = confirmDiscardUnsaved;
   const sessionRef = useRef(0);
   const recoveryQueue = useRef(Promise.resolve());
   const recoveryTimer = useRef(null);
-  const pendingRecovery = useRef(recoveryRecord);
-  pendingRecovery.current = recoveryRecord;
   const revision = useMemo(() => Symbol(), [
     projectName, boxType, projectStructure, dimensions, textures, craftLayers, renderSettings,
     printSettings, exportSize, customExportSize, exportBackground, exportColor, aiPrompt, assistantResult,
@@ -85,9 +80,14 @@ export function useProjectController({
 
   function clearCurrentRecovery() {
     window.clearTimeout(recoveryTimer.current);
-    const pending = pendingRecovery.current;
-    if (pending && desktopApi?.writeRecovery) return queueRecovery(() => desktopApi.writeRecovery(pending));
-    if (desktopApi?.clearRecovery) return queueRecovery(() => desktopApi.clearRecovery());
+    if (desktopApi?.clearRecovery) return queueRecovery(() => desktopApi.clearRecovery(tabId));
+  }
+
+  function flushRecovery() {
+    window.clearTimeout(recoveryTimer.current);
+    if (!isDirty || !desktopApi?.writeRecovery) return recoveryQueue.current;
+    const record = currentRecoveryRecord();
+    return queueRecovery(() => desktopApi.writeRecovery(record, tabId));
   }
 
   async function discardChangesOnClose() {
@@ -113,30 +113,14 @@ export function useProjectController({
   }, [desktopApi, setProjects]);
 
   useEffect(() => {
-    if (!desktopApi?.readRecovery) return;
-    desktopApi.readRecovery().then((record) => {
-      if (record?.document?.project && !record.error) setRecoveryRecord(record);
-    }).catch(() => {});
-  }, [desktopApi, setRecoveryRecord]);
-
-  useEffect(() => {
     if (!desktopApi?.writeRecovery || !projectsHydrated || !isDirty) return;
     recoveryTimer.current = window.setTimeout(() => {
-      const record = currentRecoveryRecord();
-      queueRecovery(() => desktopApi.writeRecovery(record));
+      flushRecovery().catch(error => pushToast(`草稿恢复记录写入失败：${error.message}`, "error"));
     }, 1200);
     return () => window.clearTimeout(recoveryTimer.current);
-  }, [desktopApi, projectsHydrated, isDirty, revision, activeProjectId]);
+  }, [desktopApi, tabId, projectsHydrated, isDirty, revision, activeProjectId]);
 
-  useEffect(() => {
-    const handleBeforeUnload = (event) => {
-      if (!isDirty) return;
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [isDirty]);
+  useEffect(() => () => { sessionRef.current++; }, []);
 
   function createProjectSnapshot(id = activeProjectId || crypto.randomUUID()) {
     return {
@@ -224,6 +208,7 @@ export function useProjectController({
     const session = sessionRef.current;
     try {
       let raw;
+      let identity;
       if (file) {
         const {readEditableProjectFile} = await import("../utils/open-project-file.js");
         raw = await readEditableProjectFile(file);
@@ -232,13 +217,11 @@ export function useProjectController({
         if (result?.canceled) return false;
         if (result?.error) throw new Error(result.error);
         raw = result?.project;
+        if (result?.filePath) identity = "file:" + result.filePath.toLowerCase();
       }
       const {project} = parseProjectDocument(raw);
-      if (session !== sessionRef.current || !confirmOpen.current("打开其他项目")) return false;
-      if (!loadProject({ ...project, id: null }, true)) return false;
-      const location = desktopApi?.projectLibrary ? "项目中心" : "项目 → 最近项目";
-      setDesktopMessage(`已打开「${project.name || "未命名包装"}」。修改后点「保存」，下次可从「${location}」继续编辑。`);
-      return true;
+      if (session !== sessionRef.current) return false;
+      return await openTab(project, {identity, projectId:null, ui:{activeStep:"box"}});
     } catch (error) {
       const message = "打开项目失败：" + (error?.message || "无法读取项目文件");
       setDesktopMessage(message);
@@ -280,7 +263,8 @@ export function useProjectController({
   }
 
   async function importProjectFolder() {
-    if (!desktopApi || !confirmDiscardUnsaved("打开项目文件夹")) return;
+    if (!desktopApi) return;
+    const session = sessionRef.current;
     const result = await desktopApi.openProjectFolder().catch((error) => ({ error: error.message }));
     if (result?.canceled) return;
     if (result?.error) {
@@ -294,20 +278,10 @@ export function useProjectController({
       setDesktopMessage("打开项目文件夹失败：未找到有效项目");
       return;
     }
-    if (!openImportedProject(parsed.project)) return;
-    const missing = result?.missingAssets?.length ? `，缺失素材：${result.missingAssets.slice(0, 4).join("、")}` : "";
-    setDesktopMessage(result?.folderPath ? `项目文件夹已打开：${result.folderPath}${missing}` : "项目文件夹已打开");
-  }
-
-  function openImportedProject(project) {
-    if (desktopApi.projectLibrary) {
-      return loadProject({ ...project, id: null }, true);
-    }
-    const imported = { ...project, id: project.id || crypto.randomUUID() };
-    imported.updatedAt ||= new Date().toLocaleString("zh-CN", { hour12: false });
-    const remaining = readProjects().filter((entry) => entry.id !== imported.id);
-    if (!persistBrowserProjects([imported, ...remaining])) return false;
-    return loadProject(imported, true);
+    if (session !== sessionRef.current) return;
+    const missing = result.missingAssets?.length ? `缺失素材：${result.missingAssets.slice(0, 4).join("、")}` : "";
+    await openTab(parsed.project, {identity:"file:" + (result.folderPath + "\\project.json").toLowerCase(),
+      projectId:null, ui:{activeStep:"box", desktopMessage:missing}});
   }
 
   function resetProjectState() {
@@ -332,49 +306,24 @@ export function useProjectController({
     setIsDirty(false);
   }
 
-  function createProject() {
-    if (!confirmDiscardUnsaved("新建项目")) return;
-    resetProjectState();
-  }
-
   function loadSampleProject() {
-    if (!confirmDiscardUnsaved("载入示例包装")) return;
-    sessionRef.current++;
-    clearCurrentRecovery();
-    projectHistory.clear();
-    applyProjectStructure({ boxType: "foldingCarton" });
-    setAiPrompt("");
-    setAssistantResult("");
-    setActiveProjectId(null);
-    setProjectName("苹果包装测试样机");
-    setDimensions({ length: 484, width: 354, height: 99 });
-    setTextures(Object.fromEntries(faces.map((face) => [face.id, {
-      name: sampleFaceFiles[face.id], url: assetPath(`samples/${sampleFaceFiles[face.id]}`),
+    const textures = Object.fromEntries(faces.map(({id}) => [id, {
+      name: sampleFaceFiles[id], url: assetPath(`samples/${sampleFaceFiles[id]}`),
       rotation: 0, flipX: false, flipY: false, fit: "cover", scale: 1, offsetX: 0, offsetY: 0,
-    }])));
-    setCraftLayers(Object.fromEntries(faces.map((face) => [face.id, sampleCraftFiles[face.id] ? {
-      name: sampleCraftFiles[face.id], url: assetPath(`samples/${sampleCraftFiles[face.id]}`), kind: "mask",
+    }]));
+    const craftLayers = Object.fromEntries(faces.map(({id}) => [id, sampleCraftFiles[id] ? {
+      name: sampleCraftFiles[id], url: assetPath(`samples/${sampleCraftFiles[id]}`), kind: "mask",
       rotation: 0, flipX: false, flipY: false, fit: "cover", scale: 1, offsetX: 0, offsetY: 0,
-    } : null])));
-    setRenderSettings({ ...defaultRenderSettings, exposure: 0.82, finish: "亮膜", craftIntensity: 0.82, showGuides: true });
-    setPrintSettings(defaultPrintSettings);
-    setExportSize("large");
-    setCustomExportSize({ width: 2400, height: 1800 });
-    setExportBackground("studio");
-    setExportColor(DEFAULT_EXPORT_COLOR);
-    setActiveLayerMode("print");
-    setActiveStep("print");
-    setSelectedFaceId("front");
-    setIsDirty(true);
+    } : null]));
+    return openTab({
+      name:"苹果包装测试样机", boxType:"foldingCarton", dimensions:{length:484, width:354, height:99},
+      textures, craftLayers, renderSettings:{...defaultRenderSettings, exposure:0.82, finish:"亮膜", showGuides:true},
+      exportSize:"large",
+    }, {dirty:true, projectId:null, ui:{activeStep:"print"}});
   }
 
-  function loadProject(project, skipConfirm = false) {
-    if (!skipConfirm && !confirmDiscardUnsaved("切换项目")) return false;
-    sessionRef.current++;
-    clearCurrentRecovery();
-    projectHistory.clear();
+  function hydrateProject(project) {
     applyProjectStructure(project);
-    setActiveProjectId(project.id);
     setProjectName(typeof project.name === "string" && project.name.trim() ? project.name : "未命名包装");
     setDimensions(Object.fromEntries(["length", "width", "height"].map((key) => [key, Number(project.dimensions[key])])));
     setTextures(normalizeTextures(project.textures));
@@ -387,32 +336,6 @@ export function useProjectController({
     setExportColor(normalizeExportColorSettings(project.exportColor));
     setAiPrompt(project.aiMetadata?.prompt || "");
     setAssistantResult(project.aiMetadata?.assistantResult || "");
-    setIsDirty(false);
-    return true;
-  }
-
-  function restoreRecovery() {
-    if (!confirmDiscardUnsaved("恢复未保存项目")) return;
-    try {
-      const parsed = parseProjectDocument(recoveryRecord?.document);
-      loadProject({ ...parsed.project, id: parsed.project.id || crypto.randomUUID() }, true);
-      if (Object.hasOwn(recoveryRecord, "activeProjectId")) setActiveProjectId(recoveryRecord.activeProjectId);
-      setIsDirty(true);
-      setRecoveryRecord(null);
-      pushToast("已恢复未保存项目");
-    } catch (error) {
-      setDesktopMessage(`恢复失败：${error.message}`);
-    }
-  }
-
-  function discardRecovery() {
-    setRecoveryRecord(null);
-    if (isDirty && desktopApi?.writeRecovery) {
-      const record = currentRecoveryRecord();
-      queueRecovery(() => desktopApi.writeRecovery(record));
-    } else if (desktopApi?.clearRecovery) {
-      queueRecovery(() => desktopApi.clearRecovery());
-    }
   }
 
   function deleteProject(projectId = activeProjectId) {
@@ -437,12 +360,10 @@ export function useProjectController({
     openingFile,
     exportProjectFolder,
     importProjectFolder,
-    createProject,
     loadSampleProject,
-    loadProject,
+    hydrateProject,
     resetProjectState,
-    restoreRecovery,
-    discardRecovery,
+    flushRecovery,
     discardChangesOnClose,
     deleteProject,
     openOutputFolder,

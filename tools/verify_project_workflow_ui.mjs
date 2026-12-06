@@ -34,10 +34,11 @@ try {
   assert.equal(saved.dielineTemplate, "rsc-0201");
   assert.equal(saved.boardThickness, 3);
   await page.getByRole("button", { name: "新建", exact: true }).click();
+  await page.getByRole("button", { name: "设置盒型" }).click();
   assert.match(await template.textContent(), /直插盒/);
   await page.getByRole("navigation", { name: "工作流程" }).getByRole("button", { name: /项目/ }).click();
   await page.locator(".project-item").filter({ hasText: "结构回归" }).click();
-  await page.getByRole("button", { name: "设置盒型" }).click();
+  await template.waitFor();
   assert.match(await template.textContent(), /普通平口箱/);
   assert.equal(await page.getByRole("radio", { name: "内尺寸" }).getAttribute("aria-checked"), "true");
   await page.evaluate(() => {
@@ -72,9 +73,9 @@ try {
           return ok({ project: value });
         },
       },
-      readRecovery: () => Promise.resolve(recovery),
+      listTabRecoveries: () => Promise.resolve([{tabId:null, record:recovery}]),
       writeRecovery: (record) => { window.lastRecovery = record; return ok(); },
-      clearRecovery: () => { window.lastRecovery = null; return ok(); },
+      clearRecovery: (id) => { if (id) window.lastRecovery = null; return ok(); },
       saveProjectFile: () => Promise.resolve({ error: "模拟磁盘写入失败" }),
       onSaveAndCloseRequest: (listener) => {
         window.requestCloseAction = listener;
@@ -96,13 +97,11 @@ try {
   await desktop.waitForFunction(() => window.lastRecovery?.document.project.name === "准备恢复");
   await desktop.evaluate(() => window.requestCloseAction("discard"));
   await desktop.waitForFunction(() => window.forceCloseCount === 1);
-  assert.equal(await desktop.evaluate(() => window.lastRecovery.document.project.name), "结构回归", "discarding current work keeps a pending recovery");
-  desktop.once("dialog", (dialog) => dialog.dismiss());
+  assert.equal(await desktop.evaluate(() => window.lastRecovery), null);
   await desktop.getByRole("button", { name: "恢复未保存项目" }).click();
-  assert.equal(await desktop.getByLabel("项目名称").inputValue(), "准备恢复");
-  desktop.once("dialog", (dialog) => dialog.accept());
-  await desktop.getByRole("button", { name: "恢复未保存项目" }).click();
-  assert.equal(await desktop.getByLabel("项目名称").inputValue(), "结构回归");
+  await desktop.waitForFunction(() => document.querySelector('[aria-label="项目名称"]').value === "结构回归");
+  assert.equal(await desktop.getByRole("tablist", {name:"打开的项目"}).getByRole("tab").count(), 2);
+  await desktop.locator(".step-list button").filter({hasText:"项目"}).click();
   await desktop.getByRole("button", { name: "导出项目 JSON" }).click();
   await desktop.locator(".desktop-message").filter({ hasText: "模拟磁盘写入失败" }).waitFor();
   assert.match(await desktop.locator(".titlebar-status").textContent(), /未保存/);

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { BoxInspector } from "./components/BoxInspector.jsx";
@@ -7,6 +7,9 @@ import { AiInspector } from "./components/AiInspector.jsx";
 import { FaceGrid as FaceGridPanel } from "./components/FaceGrid.jsx";
 import { ExportInspector } from "./components/ExportInspector.jsx";
 import { HelpModal } from "./components/HelpModal.jsx";
+import { ProjectWorkspace } from "./components/ProjectWorkspace.jsx";
+import { ProjectTabBar } from "./components/ProjectTabBar.jsx";
+import { ReleaseNotes } from "./components/ReleaseNotes.jsx";
 import { SheetAlignDialog } from "./components/SheetAlignDialog.jsx";
 import { decodeFaceFile, decodeSheetFile, splitSheetToFaces } from "./utils/sheet-import.js";
 import { ProjectInspector } from "./components/ProjectInspector.jsx";
@@ -33,6 +36,7 @@ import { useProjectLibrary } from "./hooks/useProjectLibrary.js";
 import { useAutosave } from "./hooks/useAutosave.js";
 import { useAiController } from "./hooks/useAiController.js";
 import { useExportController } from "./hooks/useExportController.js";
+import { recommendedBleedMm } from "./domain/press-margins.js";
 import { useExportMonitor } from "./hooks/useExportMonitor.js";
 import { ExportProgress } from "./components/ExportProgress.jsx";
 import {
@@ -65,7 +69,9 @@ applyThemeToDocument(initialThemeId);
 
 const assetPath = (filePath) => `${import.meta.env.BASE_URL}${filePath}`.replace(/\/{2,}/g, "/");
 
-function App() {
+function App({ workspace, initialTab }) {
+  const previousUi = initialTab.ui || {};
+  const assetReads = useRef(0);
   const dragRef = useRef(null);
   const [projectName, setProjectName] = useState("未命名包装");
   const [dimensions, setDimensions] = useState({ length: 480, width: 330, height: 120 });
@@ -121,11 +127,10 @@ function App() {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [recoveryRecord, setRecoveryRecord] = useState(null);
   const [exportBusy, setExportBusy] = useState("");
   const [exportReceipt, setExportReceipt] = useState(null);
   const [isMaximized, setIsMaximized] = useState(false);
-  const [themeId, setThemeId] = useState(initialThemeId);
+  const [themeId, setThemeId] = useState(readSavedThemeId);
   const [stageView, setStageView] = useState("3d");
   const [boxOpenAmount, setBoxOpenAmount] = useState(0);
   const boxOpenAnimRef = useRef(0);
@@ -162,10 +167,9 @@ function App() {
   const saveShortcutRef = useRef(null);
   const openShortcutRef = useRef(null);
   const projectFileInputRef = useRef(null);
-  const saveAndCloseRef = useRef(null);
   const desktopApi = window.packagingStudioDesktop || null;
   const currentTheme = useMemo(() => getThemeById(themeId), [themeId]);
-  const projectHistory = useProjectHistory({ capture: captureHistorySnapshot, restore: restoreHistorySnapshot, limit: 30 });
+  const projectHistory = useProjectHistory({ capture: captureHistorySnapshot, restore: restoreHistorySnapshot, limit: 30, initialStore:initialTab.history });
   const panelLayout = usePanelLayout();
 
   const loadedCount = useMemo(() => Object.values(textures).filter(Boolean).length, [textures]);
@@ -179,9 +183,9 @@ function App() {
     aiResult,
     isDirty,
   }), [dimensions, textures, craftLayers, aiPrompt, assistantResult, aiResult, isDirty]);
-  const exportPreflight = useMemo(() => runExportPreflight({ dimensions, textures, craftLayers, isDirty, aiResult }), [dimensions, textures, craftLayers, isDirty, aiResult]);
+  const exportPreflight = useMemo(() => runExportPreflight({ dimensions: computeDimensionTriple(sheetLayoutParams).mfg, textures, craftLayers, isDirty, aiResult, printSettings, dielineTemplate, boardThickness }), [sheetLayoutParams, textures, craftLayers, isDirty, aiResult, printSettings, dielineTemplate, boardThickness]);
   const printResult = useMemo(() => evaluatePrintPreflight({
-    dimensions: computeDimensionTriple(sheetLayoutParams).mfg, textures, ...printSettings,
+    ...printSettings, dimensions: computeDimensionTriple(sheetLayoutParams).mfg, textures, templateId: sheetLayoutParams.templateId,
   }), [sheetLayoutParams, textures, printSettings]);
   const selectedBoxType = boxTypes.find((type) => type.id === boxType) || boxTypes[0];
   const selectedFace = faces.find((face) => face.id === selectedFaceId) || faces[1];
@@ -200,19 +204,18 @@ function App() {
     : "当前画布";
 
   const projectController = useProjectController({
-    projectStructure, applyProjectStructure, desktopApi, previewApi, pngExportOptions, assetPath, projectHistory, confirmDiscardUnsaved, pushToast,
+    projectStructure, applyProjectStructure, desktopApi, previewApi, pngExportOptions, assetPath, projectHistory, tabId:initialTab.id, openTab:workspace.openProject, pushToast,
     projectName, setProjectName, boxType, setBoxType, dimensions, setDimensions, textures, setTextures,
     craftLayers, setCraftLayers, projects, setProjects, activeProjectId, setActiveProjectId,
     renderSettings, setRenderSettings, printSettings, setPrintSettings, exportSize, setExportSize,
     customExportSize, setCustomExportSize, exportBackground, setExportBackground, exportColor, setExportColor, selectedFaceId,
     setSelectedFaceId, setActiveLayerMode, setActiveStep, isDirty, setIsDirty, aiPrompt, setAiPrompt,
-    assistantResult, setAssistantResult, aiResult, aiSettings, recoveryRecord, setRecoveryRecord,
+    assistantResult, setAssistantResult, aiResult, aiSettings,
     setDesktopMessage, setLastOutputFolder,
   });
   const {
     createProjectSnapshot, saveProject, exportProjectFile, importProjectFile, exportProjectFolder,
-    importProjectFolder, createProject, loadSampleProject, loadProject, resetProjectState, restoreRecovery,
-    discardRecovery, deleteProject, openOutputFolder,
+    importProjectFolder, loadSampleProject, hydrateProject, resetProjectState, deleteProject, openOutputFolder,
   } = projectController;
 
   const projectLibrary = useProjectLibrary({
@@ -220,13 +223,12 @@ function App() {
     previewApi,
     pngExportOptions,
     beginProjectSave: projectController.beginProjectSave,
-    loadProject,
+    openInWorkspace: (project, options) => workspace.openProject(project, {projectId:project.id, ...options}),
     setProjects,
+    onRename:workspace.libraryRenamed, onRemove:workspace.libraryRemoved,
     activeProjectId,
-    setActiveProjectId,
     setProjectName,
     resetProjectState,
-    setIsDirty,
     pushToast,
   });
 
@@ -322,7 +324,7 @@ function App() {
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (event.defaultPrevented || event.isComposing) return;
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) {
         if (event.key === "Escape") setHelpOpen(false);
         return;
       }
@@ -373,12 +375,8 @@ function App() {
     if (!desktopApi) return undefined;
     desktopApi.isWindowMaximized?.().then((maximized) => setIsMaximized(Boolean(maximized))).catch(() => {});
     const unsubMax = desktopApi.onWindowMaximizedChange?.((maximized) => setIsMaximized(Boolean(maximized)));
-    const unsubSaveClose = desktopApi.onSaveAndCloseRequest?.((action) => {
-      saveAndCloseRef.current?.(action);
-    });
     return () => {
       unsubMax?.();
-      unsubSaveClose?.();
     };
   }, [desktopApi]);
 
@@ -478,11 +476,6 @@ function App() {
     setToasts((current) => current.filter((toast) => toast.id !== id));
   }
 
-  function confirmDiscardUnsaved(action = "继续") {
-    if (!isDirty) return true;
-    return window.confirm(`当前项目有未保存修改，确定${action}吗？`);
-  }
-
   function switchStep(stepId) {
     setWorkspaceView("design");
     setActiveStep(stepId);
@@ -496,9 +489,7 @@ function App() {
   }
 
   async function openProjectFileForEditing(file) {
-    if (await importProjectFile(file)) {
-      switchStep("box");
-    }
+    await importProjectFile(file);
   }
 
   function chooseProjectFile() {
@@ -539,11 +530,14 @@ function App() {
     setDielineTemplate(tpl.id);
     setBoxType(tpl.boxType);
     setBoardThickness(tpl.defaultThickness);
+    if (dielineTemplate !== tpl.id && recommendedBleedMm(tpl.id, tpl.defaultThickness) === 5 && printSettings.bleedMm < 5) {
+      pushToast("此盒型建议 5 mm 出血，可在「盒型 → 印刷参数」中采用。");
+    }
     markDirty();
   }
 
   async function decodeWithOriginal(file) {
-    const decoded = await decodeFaceFile(file);
+    const decoded = await decodeFaceFile(file, printResult.pressDpi);
     const original = await captureOriginal(file, decoded.convertedFrom ? undefined : decoded.url);
     const { originalPdfWidthMm, originalPdfHeightMm, sourcePage, sourcePixelWidth, sourcePixelHeight } = decoded;
     return { ...decoded, original, source: { sourceFileId: original.id, sourceKind: "face",
@@ -556,39 +550,44 @@ function App() {
 
   async function quickFillAllFaces(file) {
     if (!file) return;
-    let decoded;
+    assetReads.current++;
     try {
-      decoded = await decodeWithOriginal(file);
-    } catch (error) {
-      pushToast(error.message || "图片解析失败", "error");
-      return;
+      let decoded;
+      try {
+        decoded = await decodeWithOriginal(file);
+      } catch (error) {
+        pushToast(error.message || "图片解析失败", "error");
+        return;
+      }
+      projectHistory.checkpoint("单图一键铺满六面");
+      rememberOriginal(decoded.original);
+      setTextures((current) =>
+        Object.fromEntries(
+          faces.map((face) => [
+            face.id,
+            {
+              name: file.name,
+              url: decoded.url,
+              ...decoded.source,
+              rotation: current[face.id]?.rotation || 0,
+              flipX: false,
+              flipY: false,
+              fit: "cover",
+              scale: 1,
+              offsetX: 0,
+              offsetY: 0,
+              pixelWidth: decoded.pixelWidth,
+              pixelHeight: decoded.pixelHeight,
+            },
+          ]),
+        ),
+      );
+      markDirty();
+      const fmt = decoded.convertedFrom ? `（已自动解码 ${decoded.convertedFrom}）` : "";
+      pushToast(`已将主图一键铺满六面${fmt}，可直接预览 3D 效果或导出 1:1 印刷刀模`);
+    } finally {
+      assetReads.current--;
     }
-    projectHistory.checkpoint("单图一键铺满六面");
-    rememberOriginal(decoded.original);
-    setTextures((current) =>
-      Object.fromEntries(
-        faces.map((face) => [
-          face.id,
-          {
-            name: file.name,
-            url: decoded.url,
-            ...decoded.source,
-            rotation: current[face.id]?.rotation || 0,
-            flipX: false,
-            flipY: false,
-            fit: "cover",
-            scale: 1,
-            offsetX: 0,
-            offsetY: 0,
-            pixelWidth: decoded.pixelWidth,
-            pixelHeight: decoded.pixelHeight,
-          },
-        ]),
-      ),
-    );
-    markDirty();
-    const fmt = decoded.convertedFrom ? `（已自动解码 ${decoded.convertedFrom}）` : "";
-    pushToast(`已将主图一键铺满六面${fmt}，可直接预览 3D 效果或导出 1:1 印刷刀模`);
   }
 
   // 一键导入整张展开图: decode (JPG / PNG / TIFF / PSD / PDF) then open the dieline alignment dialog.
@@ -597,7 +596,7 @@ function App() {
     setSheetImportBusy(true);
     pushToast("正在解析展开图，请稍候...", "busy");
     try {
-      const sheet = await decodeSheetFile(file);
+      const sheet = await decodeSheetFile(file, printResult.pressDpi);
       const original = await captureOriginal(file, sheet.kind === "图片" ? sheet.source.src : undefined);
       setSheetImport({ ...sheet, original, rotation: 0,
         originalPdfWidthMm: sheet.physicalWidthMm, originalPdfHeightMm: sheet.physicalHeightMm });
@@ -614,7 +613,7 @@ function App() {
     // Yield a frame so the "正在切分" state paints before the heavy canvas work starts.
     await new Promise((resolve) => window.requestAnimationFrame(() => resolve()));
     try {
-      const result = splitSheetToFaces(sheet, layout, placement, { keepSheet });
+      const result = splitSheetToFaces(sheet, layout, placement, { keepSheet, pressDpi: printResult.pressDpi });
       projectHistory.checkpoint("导入整张展开图");
       rememberOriginal(sheet.original);
       setSheetSource({ id: sheet.original.id, page: 1, rotation: sheet.rotation || 0,
@@ -730,75 +729,85 @@ function App() {
 
   async function assignFileToFace(faceId, file) {
     if (!file) return;
-    let decoded;
+    assetReads.current++;
     try {
-      decoded = await decodeWithOriginal(file);
-    } catch (error) {
-      pushToast(error.message || "图片解析失败", "error");
-      return;
-    }
-    projectHistory.checkpoint("印刷图");
-    rememberOriginal(decoded.original);
-    setTextures((current) => ({
-      ...current,
-      [faceId]: {
-        name: file.name,
-        url: decoded.url,
-        ...decoded.source,
-        rotation: current[faceId]?.rotation || 0,
-        ...(sheetArtworkUrl && current[faceId]?.lidSkirt ? { lidSkirt: current[faceId].lidSkirt } : {}),
-        ...(sheetArtworkUrl && current[faceId]?.sheetSourceDpi ? { sheetSourceDpi: current[faceId].sheetSourceDpi } : {}),
-        flipX: current[faceId]?.flipX || false,
-        flipY: current[faceId]?.flipY || false,
-        fit: current[faceId]?.fit || "cover",
-        scale: current[faceId]?.scale || 1,
-        offsetX: current[faceId]?.offsetX || 0,
-        offsetY: current[faceId]?.offsetY || 0,
-        pixelWidth: decoded.pixelWidth,
-        pixelHeight: decoded.pixelHeight,
-      },
-    }));
-    markDirty();
-    if (decoded.convertedFrom) {
-      pushToast(`已自动解码 ${decoded.convertedFrom} 并载入到${faces.find((f) => f.id === faceId)?.label || "目标面"}`);
+      let decoded;
+      try {
+        decoded = await decodeWithOriginal(file);
+      } catch (error) {
+        pushToast(error.message || "图片解析失败", "error");
+        return;
+      }
+      projectHistory.checkpoint("印刷图");
+      rememberOriginal(decoded.original);
+      setTextures((current) => ({
+        ...current,
+        [faceId]: {
+          name: file.name,
+          url: decoded.url,
+          ...decoded.source,
+          rotation: current[faceId]?.rotation || 0,
+          ...(sheetArtworkUrl && current[faceId]?.lidSkirt ? { lidSkirt: current[faceId].lidSkirt } : {}),
+          ...(sheetArtworkUrl && current[faceId]?.sheetSourceDpi ? { sheetSourceDpi: current[faceId].sheetSourceDpi } : {}),
+          flipX: current[faceId]?.flipX || false,
+          flipY: current[faceId]?.flipY || false,
+          fit: current[faceId]?.fit || "cover",
+          scale: current[faceId]?.scale || 1,
+          offsetX: current[faceId]?.offsetX || 0,
+          offsetY: current[faceId]?.offsetY || 0,
+          pixelWidth: decoded.pixelWidth,
+          pixelHeight: decoded.pixelHeight,
+        },
+      }));
+      markDirty();
+      if (decoded.convertedFrom) {
+        pushToast(`已自动解码 ${decoded.convertedFrom} 并载入到${faces.find((f) => f.id === faceId)?.label || "目标面"}`);
+      }
+    } finally {
+      assetReads.current--;
     }
   }
 
   async function assignCraftToFace(faceId, file) {
     if (!file) return;
-    let decoded;
+    assetReads.current++;
     try {
-      decoded = await decodeWithOriginal(file);
-    } catch (error) {
-      pushToast(error.message || "工艺图解析失败", "error");
-      return;
+      let decoded;
+      try {
+        decoded = await decodeWithOriginal(file);
+      } catch (error) {
+        pushToast(error.message || "工艺图解析失败", "error");
+        return;
+      }
+      projectHistory.checkpoint("工艺蒙版");
+      let url;
+      try {
+        url = await createCraftMaskDataUrl(decoded.url);
+        rememberOriginal(decoded.original);
+      } catch (error) {
+        setDesktopMessage(`工艺蒙版转换失败：${error.message}`);
+        return;
+      }
+      setCraftLayers((current) => ({
+        ...current,
+        [faceId]: {
+          name: `${file.name}-mask.png`,
+          ...decoded.source,
+          url,
+          kind: "mask",
+          rotation: current[faceId]?.rotation || 0,
+          flipX: current[faceId]?.flipX || false,
+          flipY: current[faceId]?.flipY || false,
+          fit: current[faceId]?.fit || "cover",
+          scale: current[faceId]?.scale || 1,
+          offsetX: current[faceId]?.offsetX || 0,
+          offsetY: current[faceId]?.offsetY || 0,
+        },
+      }));
+      markDirty();
+    } finally {
+      assetReads.current--;
     }
-    projectHistory.checkpoint("工艺蒙版");
-    let url;
-    try {
-      url = await createCraftMaskDataUrl(decoded.url);
-      rememberOriginal(decoded.original);
-    } catch (error) {
-      setDesktopMessage(`工艺蒙版转换失败：${error.message}`);
-      return;
-    }
-    setCraftLayers((current) => ({
-      ...current,
-      [faceId]: {
-        name: `${file.name}-mask.png`,
-        ...decoded.source,
-        url,
-        kind: "mask",
-        rotation: current[faceId]?.rotation || 0,
-        flipX: current[faceId]?.flipX || false,
-        flipY: current[faceId]?.flipY || false,
-        fit: current[faceId]?.fit || "cover",
-        scale: current[faceId]?.scale || 1,
-        offsetX: current[faceId]?.offsetX || 0,
-        offsetY: current[faceId]?.offsetY || 0,
-      },
-    }));
-    markDirty();
   }
 
   function createCraftPreset(faceId, preset) {
@@ -939,20 +948,48 @@ function App() {
     });
   }
 
-  saveAndCloseRef.current = async (action) => {
-    try {
-      if (action === "discard") {
-        await projectController.discardChangesOnClose();
-        await desktopApi?.forceCloseWindow?.();
-        return;
-      }
-      const saved = await handleSaveProject(false);
-      if (saved) {
-        await desktopApi?.forceCloseWindow?.();
-      }
-    } catch {
-      // Save failed; keep window open so the user sees the error toast and doesn't lose work.
-    }
+  // Park only project data and editor state; each active tab owns one 3D renderer.
+  useLayoutEffect(() => {
+    if (!initialTab.project) return;
+    hydrateProject(initialTab.project);
+    setActiveProjectId(initialTab.projectId ?? null);
+    setIsDirty(Boolean(initialTab.dirty));
+    setPreviewDimensions(initialTab.project.dimensions);
+    setActiveStep(previousUi.activeStep || "box");
+    setActiveLayerMode(previousUi.activeLayerMode || "print");
+    setSelectedFaceId(previousUi.selectedFaceId || "front");
+    setWorkspaceView(previousUi.workspaceView || "design");
+    setDesktopMessage(previousUi.desktopMessage || "");
+    setAiForm(current => previousUi.aiForm || current);
+    setAiResult(previousUi.aiResult || null);
+    setAiMessage(previousUi.aiMessage || "");
+    setAiWorkspaceMode(previousUi.aiWorkspaceMode || "assistant");
+    setAiApplyFaceId(previousUi.aiApplyFaceId || "front");
+    setAiApplyLayerMode(previousUi.aiApplyLayerMode || "print");
+    setAssistantTask(previousUi.assistantTask || "");
+    setExportReceipt(previousUi.exportReceipt || null);
+    setLastOutputFolder(previousUi.lastOutputFolder || "");
+    panelLayout.setFocusPreview(Boolean(previousUi.focusPreview));
+    if (previousUi.workspaceView === "history") openVersionHistory(previousUi.historyProjectId);
+  }, []);
+
+  workspace.editorRef.current = {
+    capture: () => ({
+      project:createProjectSnapshot(activeProjectId || initialTab.id), projectId:activeProjectId,
+      name:projectName, dirty:isDirty, history:projectHistory.store,
+      ui:{activeStep, activeLayerMode, selectedFaceId, workspaceView, aiForm, aiResult, aiMessage,
+        aiWorkspaceMode, aiApplyFaceId, aiApplyLayerMode, assistantTask, exportReceipt, lastOutputFolder,
+        historyProjectId:projectLibrary.historyProjectId, focusPreview:panelLayout.focusPreview},
+    }),
+    save: async () => Boolean(await handleSaveProject()),
+    discard: projectController.discardChangesOnClose,
+    flushRecovery: projectController.flushRecovery,
+    get busy() {
+      return Boolean(assetReads.current || exportBusy || aiBusy || sheetImportBusy || sheetImport || maskEditor ||
+        autosave.saving || (projectLibrary.busy && !["正在读取项目","正在打开项目","正在恢复版本"].includes(projectLibrary.busy)));
+    },
+    showDesign: () => setWorkspaceView("design"),
+    notice: message => pushToast(message, "error"),
   };
 
   const windowApi = {
@@ -975,8 +1012,12 @@ function App() {
             <h1>汪汪队包装生成</h1>
             <span>WangWang Packaging Studio</span>
           </div>
+          <ReleaseNotes />
         </div>
-        <div className={`titlebar-status ${isDirty ? "is-dirty" : "is-saved"}`}>{isDirty ? "有未保存修改" : "已保存"}</div>
+        <div className="titlebar-projects">
+          <ProjectTabBar workspace={workspace} name={projectName} dirty={isDirty} />
+          <div className={`titlebar-status ${isDirty ? "is-dirty" : "is-saved"}`}>{isDirty ? "有未保存修改" : "已保存"}</div>
+        </div>
         {desktopApi && (
           <div className="window-controls">
             <button type="button" onClick={windowApi.minimize} aria-label="最小化" title="最小化">
@@ -1022,7 +1063,7 @@ function App() {
         exportBusy={exportBusy}
         exportMenuOpen={exportMenuOpen}
         onProjectNameChange={(value) => { setProjectName(value); markDirty(); }}
-        onCreateProject={createProject}
+        onCreateProject={workspace.newTab}
         onOpenProjectFile={chooseProjectFile}
         openingFile={projectController.openingFile}
         onSaveProject={() => handleSaveProject()}
@@ -1052,7 +1093,7 @@ function App() {
         onExportDielineDxf={() => runExportAction(exportDielineDxf, "导出 CAD 刀模 DXF")}
         onExportAiPromptPack={() => runExportAction(exportAiPromptPack, "导出 AI 提示词")}
       />
-      <RecoveryPrompt record={recoveryRecord} onRestore={restoreRecovery} onDiscard={discardRecovery} />
+      <RecoveryPrompt record={workspace.recovery} onRestore={workspace.restoreRecovery} onDiscard={workspace.discardRecovery} />
 
       {workspaceView === "library" && (
         <ProjectLibraryView
@@ -1165,7 +1206,7 @@ function App() {
             onExportProjectFile={exportProjectFile}
             onImportProjectFile={chooseProjectFile}
             onOpenOutputFolder={openOutputFolder}
-            onLoadProject={(project) => projectLibrary.available ? projectLibrary.openProject(project.id) : loadProject(project)}
+            onLoadProject={(project) => projectLibrary.available ? projectLibrary.openProject(project.id) : workspace.openProject(project, {projectId:project.id})}
             autosave={autosave}
           />
         )}
@@ -1262,6 +1303,7 @@ function App() {
         {maskEditor && <CraftMaskEditor faceLabel={faces.find((face) => face.id === maskEditor.faceId)?.label || "当前面"} aspect={({ top: dimensions.length / dimensions.width, bottom: dimensions.length / dimensions.width, front: dimensions.length / dimensions.height, back: dimensions.length / dimensions.height, right: dimensions.width / dimensions.height, left: dimensions.width / dimensions.height })[maskEditor.faceId] || 1} initialDataUrl={maskEditor.initialDataUrl} onSave={saveCraftMaskEditor} onClose={() => setMaskEditor(null)} />}
         {activeStep === "export" && (
           <ExportInspector
+            pressDpi={printResult.pressDpi}
             monitor={exportMonitor}
             exportSize={exportSize}
             customExportSize={customExportSize}
@@ -1320,4 +1362,4 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(<ProjectWorkspace Editor={App} />);

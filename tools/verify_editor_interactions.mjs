@@ -19,7 +19,7 @@ try {
   await page.addInitScript(() => {
     localStorage.setItem("packaging-studio-inspector-width", "520");
     window.packagingStudioDesktop = {
-      readRecovery: async () => ({ document: { project: { name: "恢复布局测试" } }, savedAt: "2026-01-01" }),
+      listTabRecoveries: async () => [{tabId:null, record:{ document: { project: { name: "恢复布局测试" } }, savedAt: "2026-01-01" }}],
     };
   });
   await page.goto(process.env.APP_URL || "http://127.0.0.1:5174");

@@ -111,7 +111,7 @@ export function BoxInspector({
         <div><span>外尺寸</span><b>{triple.outer.length} × {triple.outer.width} × {triple.outer.height} mm</b></div>
       </div>
 
-      <PrintProductionInspector settings={printSettings} result={printResult} onSettingsChange={onPrintSettingsChange} onApplyPreset={onApplyDimensionPreset} />
+      <PrintProductionInspector settings={printSettings} templateId={selectedTemplate.id} boardThickness={boardThickness} result={printResult} onSettingsChange={onPrintSettingsChange} onApplyPreset={onApplyDimensionPreset} />
 
       <label className="select-label">
         3D 渲染结构

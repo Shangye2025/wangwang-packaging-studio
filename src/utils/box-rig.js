@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mailerEarWidth, mailerRimDepth, tuckDepth, tuckProfile } from "../domain/tuck-profile.js";
 
 export const STUDIO_FLOOR_Y = -0.002;
 export const CONTACT_SHADOW_Y = -0.0015;
@@ -384,6 +385,17 @@ export function buildArticulatedPackageModel({
     return { leftPivot, rightPivot };
   }
 
+  const mmScale = 4.2 / longest;
+  function makeTuck(profile, depthMm, modelDepth, thickness) {
+    const shape = new THREE.Shape(profile.points.map(([x, y]) =>
+      new THREE.Vector2((x - profile.width / 2) * mmScale, (y / depthMm - 0.5) * modelDepth)));
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false });
+    geo.translate(0, 0, -thickness / 2);
+    const mesh = new THREE.Mesh(geo, flapMat);
+    mesh.castShadow = mesh.receiveShadow = true;
+    return mesh;
+  }
+
   // Keep the tongue vertical in world space until its tip clears the rim.
   // Both folding directions use the same trajectory, including when scrubbing backwards.
   function addTuckLid({ direction, mailer = false, header = false }) {
@@ -402,21 +414,33 @@ export function buildArticulatedPackageModel({
     lid.position.z = direction * lidDepth / 2;
     lidPivot.add(lid);
 
-    const reach = W - th * 1.65;
+    const reach = W - th * (mailer ? 2.7 : 1.65);
     const tongueThickness = th * 0.72;
-    const tongueLength = mailer ? Math.min(H * 0.62, W * 0.28, 0.56) : Math.min(H * 0.44, W * 0.34, 0.52);
+    const depthMm = tuckDepth(dimensions.width, dimensions.height, mailer, boardThickness);
+    const profile = tuckProfile(dimensions.length, depthMm, boardThickness, mailer);
+    const tongueLength = Math.min(depthMm * mmScale, H - th * 2, reach * 0.65);
     const tuck = new THREE.Group();
     tuck.name = mailer ? "mailer-tuck-pivot" : "carton-tuck-pivot";
     tuck.position.z = direction * reach;
     lidPivot.add(tuck);
-    const tongue = createRoundedFlapPanel({
-      width: L - th * (mailer ? 6.2 : 3.2), height: tongueLength, thickness: tongueThickness,
-      material: flapMat, cornerRadius: Math.min(0.08, tongueLength * 0.3), taper: 0.04,
-      name: mailer ? "mailer-front-tuck" : "carton-tuck-tongue",
-    });
+    const tongue = makeTuck(profile, depthMm, tongueLength, tongueThickness);
+    tongue.name = mailer ? "mailer-front-tuck" : "carton-tuck-tongue";
     tongue.rotation.x = direction * Math.PI / 2;
     tongue.position.z = direction * tongueLength / 2;
     tuck.add(tongue);
+    if (mailer) {
+      const earDepth = mailerEarWidth(dimensions.width, dimensions.height, profile.width) * mmScale;
+      const earLength = (depthMm - profile.shoulder - profile.tip) * tongueLength / depthMm;
+      for (const side of [-1, 1]) {
+        const ear = createRoundedFlapPanel({ width: earLength, height: earDepth, thickness: th * 0.65,
+          cornerRadius: earDepth * 0.24, material: flapMat, name: "mailer-lock-ear-" + (side < 0 ? "left" : "right") });
+        // The ears stay folded on the two straight side scores of the front tongue.
+        ear.rotation.z = side * Math.PI / 2;
+        ear.position.set(side * (profile.width * mmScale - earDepth) / 2,
+          (profile.shoulder - profile.tip) * tongueLength / (2 * depthMm), (th * 0.65 + tongueThickness) / 2);
+        tongue.add(ear);
+      }
+    }
 
     const depthToClear = tongueLength + (th + tongueThickness) / 2 + th;
     const rimClearAngle = Math.asin(Math.min(1, depthToClear / reach));
@@ -430,6 +454,12 @@ export function buildArticulatedPackageModel({
       tuck.rotation.x = direction * THREE.MathUtils.lerp(Math.PI / 2 + angle, 0.14, unfold);
       // The inner score line stays in contact with the lid underside as the board turns.
       tuck.position.y = -(th + tongueThickness * Math.abs(Math.cos(tuck.rotation.x))) / 2;
+      if (mailer) {
+        // A folded lock ear adds a second ply just beyond the shoulder. Reserve
+        // its projected thickness while the tongue pulls round the lid score.
+        const shoulderRun = profile.shoulder * tongueLength / depthMm;
+        tuck.position.y -= Math.max(0, -th * 0.65 * Math.cos(tuck.rotation.x) - shoulderRun * Math.sin(tuck.rotation.x));
+      }
     };
     // The inserted tongue sweeps toward the hinge as it rises. Leave this strip
     // clear of the underlying dust flaps until the tongue has passed them.
@@ -442,6 +472,13 @@ export function buildArticulatedPackageModel({
   // =========================================================================
   if (activeTemplate === "mailer-0427") {
     addStandardHollowWalls({ topGap: th });
+    const rimDepth = mailerRimDepth(dimensions.height);
+    const rimLength = Math.min(rimDepth * mmScale, H - th * 2);
+    const rim = makeTuck(tuckProfile(dimensions.length, rimDepth, boardThickness, true), rimDepth, rimLength, th * 0.8);
+    rim.name = "mailer-front-rim";
+    rim.rotation.x = Math.PI;
+    rim.position.set(0, H / 2 - th - rimLength / 2, W / 2 - th * 1.4);
+    body.add(rim);
 
     // Double-walled inner side-wall ledges inside the mailer base tray for realism
     const wallH = Math.max(0.02, H - th * 2);

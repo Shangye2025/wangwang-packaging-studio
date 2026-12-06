@@ -1,16 +1,18 @@
 import { getFaceSizeMm, getFaceSlots, getLidSkirtSlots, getPressFrame, layoutSignature } from "../domain/dieline-engine.js";
 
-const PRESS_DPI = 300;
+import { getPressDpi } from "../domain/press-resolution.js";
 const MAX_PRESS_PIXELS = 250_000_000;
 
-export function getPressRaster(layout, dpi = PRESS_DPI) {
+export function getPressRaster(layout, requestedDpi) {
+  const dpi = getPressDpi(layout.templateId, requestedDpi);
   if (!layout.includeFlaps) throw new Error("生产刀模必须包含折耳和糊口，请开启「折耳/糊口」。");
   if (!Number.isFinite(layout.bleedMm) || layout.bleedMm < 3) throw new Error("印刷交付至少需要 3 mm 出血，请调整印刷参数。");
   const frame = getPressFrame(layout);
   const width = Math.ceil(frame.width * dpi / 25.4);
   const height = Math.ceil(frame.height * dpi / 25.4);
   if (!(width > 0 && height > 0) || width * height > MAX_PRESS_PIXELS) {
-    throw new Error("当前展开面积超出 300 DPI 单张输出上限（2.5 亿像素），请拆版或交由印厂拼版。");
+    const alternative = layout.templateId === "rsc-0201" && dpi === 300 ? "可与印厂确认后在「盒型 → 印刷参数」选择 200 DPI，或拆版输出。" : "请拆版或交由印厂拼版。";
+    throw new Error("当前展开面积超出 " + dpi + " DPI 单张输出上限（2.5 亿像素）。" + alternative);
   }
   return { ...frame, pixelsX: width, pixelsY: height, sx: width / frame.width, sy: height / frame.height };
 }

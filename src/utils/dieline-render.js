@@ -455,7 +455,7 @@ function drawPressMarks(doc, frame, bleed) {
 }
 
 async function writePressPlates(layout, opts, kinds) {
-  const frame = getPressRaster(layout);
+  const frame = getPressRaster(layout, opts.pressDpi);
   const { pixelsX: width, pixelsY: height } = frame;
   const documents = {};
   for (const kind of kinds) {
@@ -492,7 +492,7 @@ async function writePressPlates(layout, opts, kinds) {
       }
     }
   }
-  const output = {};
+  const output = { raster: {widthPx: width, heightPx: height, dpiX: frame.sx * 25.4, dpiY: frame.sy * 25.4} };
   if (kinds.includes("tiff")) {
     output.tiff = await encodeCmykTiffBands(width, height, bands(), {
       iccProfile, widthMm: frame.width, heightMm: frame.height,

@@ -52,6 +52,7 @@ export function useExportMonitor(desktopApi) {
   }
   function step(percent, stage) { update("running", percent, stage); }
   function fail(error) { update("failed", active.current.percent, active.current.stage, error); }
+  function cancel(reason) { update("cancelled", active.current.percent, reason); }
   function finish() { update("completed", 100, lastPath.current ? "文件已写入磁盘" : "已提交下载"); }
   async function save(blob, filename, percent = 96) {
     step(percent, "写入下载文件");
@@ -74,5 +75,5 @@ export function useExportMonitor(desktopApi) {
       }
     } catch (e) { setLogMessage(e.message); }
   }
-  return {enabled, toggle, progress, logMessage, showLog, begin, step, fail, finish, save, lastPath, dismiss: () => setProgress(null)};
+  return {enabled, toggle, progress, logMessage, showLog, begin, step, fail, cancel, finish, save, lastPath, dismiss: () => setProgress(null)};
 }

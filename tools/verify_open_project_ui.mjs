@@ -1,16 +1,24 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import {fileURLToPath} from "node:url";
+import { promisify } from "node:util";
 import { _electron as electron } from "playwright-core";
 import { parseProjectDocument } from "../src/domain/project-document.js";
 
-// node tools/verify_open_project_ui.mjs <packaged exe> <editable ZIP> <print ZIP> [evidence dir]
+// Pass a packaged EXE or use --source with the running Vite URL in APP_URL.
+// node tools/verify_open_project_ui.mjs <exe|--source> <editable ZIP> <print ZIP> [evidence dir]
 const [exeArg, editableArg, pressArg, evidenceArg] = process.argv.slice(2);
 assert.ok(exeArg && editableArg && pressArg, "Pass a packaged EXE, a real editable ZIP, and its print ZIP");
-const [exe, editable, press] = [exeArg, editableArg, pressArg].map(file => path.resolve(file));
+const sourceRun = exeArg === "--source";
+const root = path.resolve(fileURLToPath(new URL("../",import.meta.url)));
+const exe=sourceRun ? path.join(root,"node_modules/electron/dist/electron.exe") : path.resolve(exeArg);
+const sourceArgs=sourceRun ? [root] : [];
+if (sourceRun) assert.ok(process.env.APP_URL,"Start Vite and set APP_URL before using --source");
+const [editable, press] = [editableArg, pressArg].map(file => path.resolve(file));
 const profile = await fs.mkdtemp(path.join(os.tmpdir(), "ww-open-project-"));
 const portable = await fs.stat(path.join(path.dirname(exe), "portable.mode")).then(() => true, () => false);
 if (portable) {
@@ -28,27 +36,33 @@ assert.ok(Object.keys(source.sourceFiles || {}).length, "Use an editable package
 const savedJson = path.join(profile, "已改稿的包装工程.json");
 const editedName = "二次编辑 · 桌面验收";
 const editedLength = source.dimensions.length + 6;
-const report = {executable:exe, appAsarSha256:hash(await fs.readFile(path.join(path.dirname(exe),"resources/app.asar"))),
+const report = {executable:exe, ...(sourceRun ? {runtime:"source"} : {appAsarSha256:hash(await fs.readFile(path.join(path.dirname(exe),"resources/app.asar")))}),
   editableZipSha256:initialZipHash, inputArchive:path.basename(editable), cases:[]};
-const app = await electron.launch({executablePath:exe, args:["--user-data-dir="+profile, "--enable-unsafe-swiftshader"],
-  env:{...process.env,VITE_DEV_SERVER_URL:"",ELECTRON_SMOKE_TEST:""}});
+const env = {...process.env,VITE_DEV_SERVER_URL:sourceRun ? process.env.APP_URL : "",ELECTRON_SMOKE_TEST:""};
+delete env.ELECTRON_RUN_AS_NODE;
+const app = await electron.launch({executablePath:exe, args:[...sourceArgs,"--user-data-dir="+profile, "--enable-unsafe-swiftshader"],env});
 try {
   const data = await app.evaluate(({app}) => app.getPath("userData"));
   assert.equal(path.resolve(data).toLowerCase(), (portable ? path.join(path.dirname(exe),"data") : profile).toLowerCase());
-  const page = await app.firstWindow();
+  const first = await app.firstWindow();
+  let page = first;
+  if (sourceRun) {
+    for (let i=0;i<120 && !page?.url().startsWith(process.env.APP_URL);i++) {
+      await first.waitForTimeout(100);
+      page=app.windows().find(p=>p.url().startsWith(process.env.APP_URL));
+    }
+    assert.ok(page);
+  }
   const errors = [];
-  let rejectNext = false;
-  const declined = [];
+  const confirms = [];
   page.on("pageerror", err => errors.push(err.message));
   page.on("dialog", async dialog => {
-    if (rejectNext && dialog.type() === "confirm") {
-      rejectNext = false;
-      declined.push(dialog.message());
-      await dialog.dismiss().catch(()=>{});
-    } else await dialog.accept().catch(()=>{});
+    if (dialog.type() === "confirm") confirms.push(dialog.message());
+    await dialog.accept().catch(()=>{});
   });
   page.setDefaultTimeout(20000);
   const bar = page.locator(".top-bar");
+  const tabs = page.getByRole("tablist",{name:/^(?:项目标签|打开的项目)$/}).getByRole("tab");
   const open = bar.getByRole("button",{name:"打开",exact:true});
   const title = bar.getByLabel("项目名称");
   const state = page.locator(".titlebar-status");
@@ -76,6 +90,59 @@ try {
   }
   const cases = report.cases;
 
+  const logButton = page.getByRole("button",{name:"更新日志",exact:true});
+  await logButton.focus();
+  await page.keyboard.press("Enter");
+  const log = page.getByRole("dialog",{name:"更新日志"});
+  await log.waitFor();
+  const notes = log.getByRole("region",{name:"版本记录"});
+  const versions = await notes.locator("h4").allTextContents();
+  assert.deepEqual(versions.filter(v=>/^v0\.1\.0-portable\.[123]$/.test(v)),
+    ["v0.1.0-portable.3","v0.1.0-portable.2","v0.1.0-portable.1"]);
+  const changes = await notes.locator("h4").evaluateAll(headings=>headings.map(h=>h.parentElement.querySelectorAll("ol li").length));
+  assert.ok(changes.every(count=>count>0));
+  const currentNotes = await notes.locator("section").filter({has:page.getByRole("heading",{name:"v0.1.0-portable.3",exact:true})}).last().innerText();
+  assert.match(currentNotes,/标签/);
+  assert.match(currentNotes,/开发者工具/);
+  assert.ok(await log.evaluate(node=>node.contains(document.activeElement)));
+  if (evidence) await page.screenshot({path:path.join(evidence,"release-notes.png")});
+  await page.keyboard.press("Escape");
+  await log.waitFor({state:"hidden"});
+  assert.ok(await logButton.evaluate(node=>node===document.activeElement));
+  report.releaseNotes={versions,changes};
+  cases.push("键盘打开更新日志，逐版核对更新条目，Esc 关闭后焦点回到日志按钮");
+
+  const firstWindow = await app.evaluate(({app,BrowserWindow})=>{
+    const wins=BrowserWindow.getAllWindows();
+    const win=wins[0];
+    globalThis.secondLaunches=0;
+    app.on("second-instance",()=>{globalThis.secondLaunches++;});
+    win.minimize();
+    return {id:win.id,count:wins.length,devToolsOpen:win.webContents.isDevToolsOpened()};
+  });
+  assert.equal(firstWindow.count,1);
+  assert.equal(firstWindow.devToolsOpen,false);
+  for (let i=0; i<50 && !await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isMinimized()); i++) {
+    await new Promise(resolve=>setTimeout(resolve,100));
+  }
+  assert.ok(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isMinimized()));
+  await promisify(execFile)(exe,[...sourceArgs,"--user-data-dir="+profile],{timeout:25000,windowsHide:true,env});
+  const deadline = Date.now()+10000;
+  let second;
+  do {
+    second=await app.evaluate(({BrowserWindow})=>{
+      const wins=BrowserWindow.getAllWindows();
+      return {events:globalThis.secondLaunches,ids:wins.map(w=>w.id),minimized:wins[0]?.isMinimized()};
+    });
+    if (second.events && !second.minimized) break;
+    await new Promise(resolve=>setTimeout(resolve,100));
+  } while (Date.now()<deadline);
+  assert.equal(second.events,1);
+  assert.deepEqual(second.ids,[firstWindow.id]);
+  assert.equal(second.minimized,false);
+  report.secondLaunch = {...second,exitCode:0,minimizedBeforeLaunch:true,devToolsOpenAtStartup:firstWindow.devToolsOpen};
+  cases.push("从同一目录再次运行 EXE，第二进程正常退出、现有窗口恢复且窗口 ID 唯一");
+
   await step("导出");
   if (evidence) await page.screenshot({path:path.join(evidence,"toolbar-open.png")});
   await choose(editable);
@@ -98,22 +165,39 @@ try {
   await length.fill(String(editedLength));
   await length.press("Enter");
   await expectDirty();
-  rejectNext = true;
+  const openTabs = await tabs.count();
+  const startConfirms=confirms.length;
+  // Reopening this exact path should select the already edited document.
   await choose(editable);
-  const confirm = page.waitForEvent("dialog", d => d.type()==="confirm");
   await open.click();
-  await confirm;
-  await open.waitFor();
+  await page.waitForFunction(()=>!document.querySelector('[aria-keyshortcuts="Control+O Meta+O"]').disabled);
   await waitName(editedName);
   await checkDimension(editedLength);
-  assert.equal(declined.length,1);
+  assert.equal(await tabs.count(),openTabs);
   await expectDirty();
-  cases.push("有未保存修改时取消替换，名称、尺寸和待保存状态维持原值");
+  const otherProject=path.join(profile,"另一个项目.json");
+  const otherName="独立项目 · 桌面验收";
+  await fs.writeFile(otherProject,JSON.stringify({...source,id:"second-document",name:otherName,dimensions:{...source.dimensions,length:source.dimensions.length+3}}));
+  await choose(otherProject);
+  await open.click();
+  await waitName(otherName);
+  assert.equal(await tabs.count(),openTabs+1);
+  await checkDimension(source.dimensions.length+3);
+  await choose(editable);
+  await open.click();
+  await waitName(editedName);
+  assert.equal(await tabs.count(),openTabs+1);
+  assert.equal(await tabs.filter({hasText:editedName}).getAttribute("aria-selected"),"true");
+  await checkDimension(editedLength);
+  await expectDirty();
+  assert.equal(confirms.length,startConfirms);
+  cases.push("原路径定位已打开的草稿；不同文件新建标签，再选原路径可返回未保存的名称、尺寸");
 
   await choose(null);
   const beforeCancel = (await dialogs()).length;
   await open.click();
   assert.equal((await dialogs()).length,beforeCancel+1);
+  assert.equal(await tabs.count(),openTabs+1);
   await expectDirty();
   assert.equal(await title.inputValue(),editedName);
   await checkDimension(editedLength);
@@ -125,12 +209,20 @@ try {
   assert.equal(await title.inputValue(),editedName);
   await checkDimension(editedLength);
   await expectDirty();
+  assert.equal(await tabs.count(),openTabs+1);
   cases.push("误选印刷交付包有可见错误，未保存的名称和尺寸仍在");
 
+  await bar.getByRole("button",{name:"撤销",exact:true}).click();
+  await checkDimension(source.dimensions.length);
+  await bar.getByRole("button",{name:"重做",exact:true}).click();
+  await checkDimension(editedLength);
+  cases.push("切回原标签后仍可撤销及重做改稿尺寸");
   await bar.getByRole("button",{name:"保存",exact:true}).click();
   await expectSaved();
+  const beforeNew=await tabs.count();
   await bar.getByRole("button",{name:"新建",exact:true}).click();
   assert.notEqual(await title.inputValue(),editedName);
+  assert.equal(await tabs.count(),beforeNew+1);
   await bar.getByRole("button",{name:"项目中心",exact:true}).click();
   await page.locator(".library-card").filter({has:page.getByRole("heading",{name:editedName,exact:true})})
     .getByRole("button",{name:"打开",exact:true}).click();

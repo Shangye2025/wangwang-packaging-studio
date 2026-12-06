@@ -243,7 +243,7 @@ export async function managedVectorPage(document, index = 0, settings = {}) {
   if (colors.size) {
     const { separatePressRgba } = await import("./press-color.js");
     const rgba = Uint8Array.from([...colors.values()].flatMap(c => [...c.rgb, 255]));
-    const { cmykBytes } = await separatePressRgba(rgba, colors.size, 1, settings);
+    const { cmykBytes } = await separatePressRgba(rgba, colors.size, 1, settings, { raster: false });
     for (let i = 0; i < parts.length; i++) if (typeof parts[i] === "object") {
       const { key, op } = parts[i], start = colors.get(key).index * 4;
       const channels = cmykBytes.subarray(start, start + 4);

@@ -1,10 +1,12 @@
 import { evaluatePrintPreflight } from "./print-preflight.js";
+import { pressMarginWarnings } from "./press-margins.js";
 const FACE_IDS = ["top", "front", "right", "left", "back", "bottom"];
 
 export function runExportPreflight(project = {}) {
   const errors = [];
   const warnings = [];
   const checks = [];
+  warnings.push(...pressMarginWarnings(project.dielineTemplate, project.boardThickness, project.printSettings));
   const dimensions = project.dimensions || {};
   const validDimensions = [dimensions.length, dimensions.width, dimensions.height]
     .every((value) => Number.isFinite(Number(value)) && Number(value) > 0);
@@ -20,9 +22,9 @@ export function runExportPreflight(project = {}) {
   else checks.push({ id: "craft-compatible", message: "工艺层格式兼容" });
 
   if (validDimensions) {
-    const { faces } = evaluatePrintPreflight(project);
-    const lowResolutionFaces = Object.values(faces).filter(face => face.dpi !== null && face.dpi < 300);
-    if (lowResolutionFaces.length) warnings.push({ id: "low-resolution", message: `${lowResolutionFaces.length} 个包装面的原图低于 300 DPI，请在印厂交付前更换；仍可导出客户参考图`, step: "print" });
+    const { faces, pressDpi } = evaluatePrintPreflight({ ...project, ...project.printSettings, templateId: project.dielineTemplate });
+    const lowResolutionFaces = Object.values(faces).filter(face => face.dpi !== null && face.dpi < pressDpi);
+    if (lowResolutionFaces.length) warnings.push({ id: "low-resolution", message: `${lowResolutionFaces.length} 个包装面的原图低于 ${pressDpi} DPI，请在印厂交付前更换；仍可导出客户参考图`, step: "print" });
   }
 
   if (project.isDirty) warnings.push({ id: "unsaved-project", message: "当前项目有未保存修改，建议保存后再交付", step: "project" });

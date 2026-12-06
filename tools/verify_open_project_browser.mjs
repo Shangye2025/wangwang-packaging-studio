@@ -21,6 +21,7 @@ try {
   await page.goto(appUrl);
   const open = page.locator(".top-bar").getByRole("button",{name:"打开",exact:true});
   const name = page.getByLabel("项目名称");
+  const tabs=page.getByRole("tablist",{name:/^(?:项目标签|打开的项目)$/}).getByRole("tab");
   await open.waitFor();
   assert.equal(await page.evaluate(() => Boolean(window.packagingStudioDesktop)), false);
   for (const [width,height] of [[1442,921],[1180,760]]) {
@@ -57,22 +58,45 @@ try {
   await waitName(edited);
   report.checks.push("Saved edit reopens from recent projects after reload");
   await name.fill(edited+"未保存");
+  const count=await tabs.count();
+  const confirms=[];
+  page.on("dialog",async d=>{
+    if (d.type()==="confirm") confirms.push(d.message());
+    await d.dismiss().catch(()=>{});
+  });
   await choose(()=>page.keyboard.press("Control+o"),[]);
   assert.equal(await name.inputValue(),edited+"未保存");
-  report.checks.push("Canceling the file picker preserves edits");
-  page.once("dialog", d=>d.dismiss());
-  await choose(()=>page.keyboard.press("Control+o"),sourceZip);
-  await open.waitFor();
-  assert.equal(await name.inputValue(),edited+"未保存");
-  report.checks.push("Declining discard preserves edits");
+  assert.equal(await tabs.count(),count);
+  report.checks.push("Canceling the file picker preserves edits and tab count");
   await choose(()=>open.click(),outlinedZip);
-  await page.locator(".toast").filter({hasText:/打开项目失败/}).first().waitFor();
+  await page.locator(".toast,.desktop-message").filter({hasText:/打开项目失败/}).first().waitFor();
   assert.equal(await name.inputValue(),edited+"未保存");
-  report.checks.push("Print ZIP is rejected without touching edits");
-  page.once("dialog",d=>d.accept());
+  assert.equal(await tabs.count(),count);
+  report.checks.push("Print ZIP is rejected without adding a tab or touching edits");
   await choose(()=>page.keyboard.press("Control+o"),sourceZip);
   await waitName(initial.name);
-  report.checks.push("Ctrl+O accepts replacement and opens the source");
+  assert.equal(await tabs.count(),count+1);
+  await tabs.filter({hasText:edited+"未保存"}).click();
+  await waitName(edited+"未保存");
+  const otherName="浏览器同名文件检查";
+  for (const suffix of ["甲","乙"]) {
+    // The browser provides a File with no filesystem path. Same basenames can identify different documents.
+    const namedFile={name:"工程.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({
+      ...initial,id:"separate-"+suffix,name:otherName+suffix,
+      dimensions:{...initial.dimensions,length:initial.dimensions.length+(suffix==="甲" ? 2 : 4)},
+    }))};
+    await choose(()=>open.click(),namedFile);
+    await waitName(otherName+suffix);
+  }
+  assert.equal(await tabs.count(),count+3);
+  for (const suffix of ["甲","乙"]) {
+    await tabs.filter({hasText:otherName+suffix}).click();
+    await waitName(otherName+suffix);
+    await page.locator(".step-list button").filter({hasText:"盒型"}).first().click();
+    assert.equal(Number(await page.getByLabel("长度",{exact:true}).inputValue()),initial.dimensions.length+(suffix==="甲" ? 2 : 4));
+  }
+  assert.deepEqual(confirms,[]);
+  report.checks.push("Ctrl+O opens a new tab, preserving the dirty tab; different browser files with the same basename remain independent");
   assert.deepEqual(errors,[]);
   if (evidenceDir) {
     await fs.mkdir(evidenceDir,{recursive:true});

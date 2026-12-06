@@ -9,16 +9,9 @@ const mainView = read("../src/main.jsx");
 const electronMain = read("../electron/main.cjs");
 const libraryStyles = read("../src/project-library.css");
 
-assert.doesNotMatch(
-  libraryHook,
-  /loadProject\(stored\.project,\s*true\)/,
-  "opening a library project must not bypass the unsaved-changes guard",
-);
-assert.match(
-  projectController,
-  /if \(!skipConfirm && !confirmDiscardUnsaved\("切换项目"\)\) return false;/,
-  "loadProject must report a canceled switch",
-);
+assert.match(libraryHook, /await openInWorkspace\(stored.project\)/,
+  "opening a library project must use the same tab coordinator as source-file opens");
+assert.match(projectController, /await openTab\(project,/, "a successfully parsed source opens through the workspace");
 assert.match(
   mainView,
   /const opened = await projectLibrary\.openProject\(projectId\);[\s\S]*?if \(opened\) setWorkspaceView\("design"\);/,

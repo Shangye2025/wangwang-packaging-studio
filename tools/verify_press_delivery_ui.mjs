@@ -38,11 +38,12 @@ try {
     ctx.fillStyle = "#000000"; ctx.font = "bold 150px sans-serif"; ctx.fillText("PRESS  F ↑", 420, 1250);
     return canvas.toDataURL("image/png");
   });
-  const projectFile = path.join(profile, "fixture.wwpkg.json");
-  await app.evaluate(({ dialog }, file) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
-  }, projectFile);
+  let fixtureIndex = 0;
   async function importFixture(fixture) {
+    const projectFile = path.join(profile, "fixture-" + (++fixtureIndex) + ".wwpkg.json");
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    }, projectFile);
     await fs.writeFile(projectFile, JSON.stringify(fixture));
     if (!(await page.getByRole("button", {name:"导入项目 JSON"}).isVisible())) {
       const nav = page.locator(".step-list button").filter({hasText:"项目"});

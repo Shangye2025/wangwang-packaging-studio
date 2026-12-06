@@ -50,14 +50,14 @@ export function createProjectHistoryStore({ limit = 30 } = {}) {
   };
 }
 
-export function useProjectHistory({ capture, restore, limit = 30 }) {
+export function useProjectHistory({ capture, restore, limit = 30, initialStore }) {
   const captureRef = useRef(capture);
   const restoreRef = useRef(restore);
   const storeRef = useRef(null);
   const [, render] = useState(0);
   captureRef.current = capture;
   restoreRef.current = restore;
-  if (!storeRef.current) storeRef.current = createProjectHistoryStore({ limit });
+  if (!storeRef.current) storeRef.current = initialStore || createProjectHistoryStore({ limit });
 
   const refresh = useCallback(() => render((value) => value + 1), []);
   const checkpoint = useCallback((label, coalesceMs = 0) => {
@@ -84,6 +84,7 @@ export function useProjectHistory({ capture, restore, limit = 30 }) {
   }, [refresh]);
 
   return {
+    store: storeRef.current,
     checkpoint,
     undo,
     redo,

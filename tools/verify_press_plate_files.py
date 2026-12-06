@@ -86,7 +86,7 @@ def check_boxes(page,w,h,bleed,slug):
         actual=np.asarray(getattr(page,key),dtype=float)/PT
         check(np.allclose(actual,[offset,offset,width-offset,height-offset],atol=0.0001,rtol=0),f'Wrong {key}: {actual}')
 
-def check_pdf_images(reader,reference,width_mm,height_mm,slug):
+def check_pdf_images(reader,reference,width_mm,height_mm,slug,minimum_dpi=300):
     pg=reader.pages[0]; sx=reference.width/width_mm; sy=reference.height/height_mm
     intent=reader.trailer['/Root']['/OutputIntents'][0].get_object()
     check(intent['/OutputConditionIdentifier']=='FOGRA39','Output intent FOGRA39')
@@ -103,7 +103,7 @@ def check_pdf_images(reader,reference,width_mm,height_mm,slug):
         ww,hh=xobj['/Width'],xobj['/Height']
         check(m[1]==0 and m[2]==0 and m[0]>0 and m[3]>0,'Reflected or rotated print tile')
         dpi=[72*ww/m[0],72*hh/m[3]]; resolution.append(dpi)
-        check(min(dpi)>=300-1e-5,f'Under-resolution PDF tile {dpi}')
+        check(min(dpi)>=minimum_dpi-1e-5,f'Under-resolution PDF tile {dpi}')
         left=round((m[4]/PT-slug)*sx); top=round((height_mm+slug-(m[5]+m[3])/PT)*sy)
         box=(left,top,left+ww,top+hh)
         check(min(left,top)>=0 and box[2]<=reference.width and box[3]<=reference.height,'Tile extends outside image')

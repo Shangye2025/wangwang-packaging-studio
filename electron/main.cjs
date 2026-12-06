@@ -7,6 +7,7 @@ const { readAiSettings, saveAiSettings, clearAiSettings } = require("./secure-st
 const aiProviders = require("./ai-providers/index.cjs");
 const { outlinePdf } = require("./pdf-outlines.cjs");
 const { createProjectLibrary } = require("./project-library.cjs");
+const { createRecoveryStore } = require("./recovery-store.cjs");
 require("./export-monitor.cjs").registerExportMonitor({ app, ipcMain, shell });
 
 // Green/portable mode: when packaged and a `portable.mode` marker or `data/` folder
@@ -34,11 +35,11 @@ function configurePortableUserData() {
 configurePortableUserData();
 app.commandLine.appendSwitch("lang", "zh-CN");
 
-const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
+const isDev = !app.isPackaged && Boolean(process.env.VITE_DEV_SERVER_URL);
 const isSmokeTest = process.env.ELECTRON_SMOKE_TEST === "1";
 
 const faceIds = ["top", "front", "right", "left", "back", "bottom"];
-const recoveryPath = () => path.join(app.getPath("userData"), "project-recovery.json");
+const recoveryStore = createRecoveryStore(() => app.getPath("userData"));
 const aiAbortControllers = new Map();
 let projectLibrary;
 let projectLibraryInitialization;
@@ -247,13 +248,13 @@ function createMainWindow() {
     }
     const choice = dialog.showMessageBoxSync(window, {
       type: "question",
-      buttons: ["保存并退出", "不保存直接退出", "取消"],
+      buttons: ["保存全部并退出", "放弃未保存修改并退出", "取消"],
       defaultId: 0,
       cancelId: 2,
       noLink: true,
       title: "确认退出",
-      message: "当前项目有未保存的修改",
-      detail: "请选择保存当前项目后再退出，或直接放弃未保存的修改。",
+      message: "工作区内有工程尚未保存",
+      detail: "保存后将关闭此窗口中的所有标签。选择放弃后，各标签自上次保存以来的修改将被丢弃。",
     });
     if (choice === 0 || choice === 1) {
       window.webContents.send("window:save-and-close", choice === 1 ? "discard" : "save");
@@ -295,9 +296,6 @@ function createMainWindow() {
 
   if (isDev) {
     window.loadURL(process.env.VITE_DEV_SERVER_URL);
-    if (!isSmokeTest) {
-      window.webContents.openDevTools({ mode: "detach" });
-    }
   } else {
     const indexPath = path.join(__dirname, "..", "dist", "index.html");
     window.loadURL(pathToFileURL(indexPath).toString());
@@ -436,32 +434,10 @@ ipcMain.handle("project:open-folder", async () => {
   }
 });
 
-ipcMain.handle("project:recovery-read", async () => {
-  try {
-    return JSON.parse(await fs.readFile(recoveryPath(), "utf8"));
-  } catch (error) {
-    if (error.code === "ENOENT") return null;
-    return { error: error.message };
-  }
-});
-
-ipcMain.handle("project:recovery-write", async (_event, record) => {
-  const target = recoveryPath();
-  const temporary = `${target}.tmp`;
-  await fs.mkdir(path.dirname(target), { recursive: true });
-  await fs.writeFile(temporary, JSON.stringify(record, null, 2), "utf8");
-  await fs.rename(temporary, target);
-  return { ok: true, savedAt: record?.savedAt };
-});
-
-ipcMain.handle("project:recovery-clear", async () => {
-  try {
-    await fs.unlink(recoveryPath());
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
-  return { ok: true };
-});
+ipcMain.handle("project:recovery-list", () => recoveryStore.list());
+ipcMain.handle("project:recovery-read", (_event, tabId) => recoveryStore.read(tabId));
+ipcMain.handle("project:recovery-write", (_event, record, tabId) => recoveryStore.write(record, tabId));
+ipcMain.handle("project:recovery-clear", (_event, tabId) => recoveryStore.clear(tabId));
 
 ipcMain.handle("system:open-path", async (_event, targetPath) => {
   if (!targetPath) return { ok: false, error: "Missing path" };
