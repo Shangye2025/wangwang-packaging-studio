@@ -5,7 +5,7 @@ const WIDTH_KEY = "packaging-studio-inspector-width";
 export function usePanelLayout() {
   const [inspectorWidth, setInspectorWidth] = useState(() => {
     const saved = Number(localStorage.getItem(WIDTH_KEY));
-    return Number.isFinite(saved) && saved >= 300 ? saved : 358;
+    return Number.isFinite(saved) && saved >= 300 ? Math.min(520, saved) : 358;
   });
   const [focusPreview, setFocusPreview] = useState(false);
 
@@ -16,14 +16,16 @@ export function usePanelLayout() {
   function startResize(event) {
     event.preventDefault();
     const startX = event.clientX;
-    const startWidth = inspectorWidth;
+    const startWidth = event.currentTarget.parentElement?.getBoundingClientRect().width || inspectorWidth;
     const move = (moveEvent) => setInspectorWidth(Math.max(300, Math.min(520, startWidth - (moveEvent.clientX - startX))));
     const stop = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop, { once: true });
+    window.addEventListener("pointercancel", stop, { once: true });
   }
 
   return { inspectorWidth, focusPreview, setFocusPreview, startResize };

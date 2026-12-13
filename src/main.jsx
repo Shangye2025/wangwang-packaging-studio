@@ -65,6 +65,7 @@ import "./help-modal.css";
 import "./workflow-hardening.css";
 import "./project-library.css";
 import "./themes.css";
+import "./workspace-layout.css";
 
 const defaultDielineOptions = {
   includeArtwork: true, includeFlaps: true, includeGuides: true,

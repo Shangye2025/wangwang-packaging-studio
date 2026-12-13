@@ -60,6 +60,8 @@ export function DielinePreview2D({
   const [renderError, setRenderError] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [showDirections,setShowDirections]=useState(true);
+  const [directionInfo,setDirectionInfo]=useState("");
+  const [expandedSpecs,setExpandedSpecs]=useState(false);
   useEffect(()=>()=>{if(renderedUrl) URL.revokeObjectURL(renderedUrl);},[renderedUrl]);
 
   useEffect(() => {
@@ -344,6 +346,7 @@ export function DielinePreview2D({
         <button className="directions-toggle" type="button" aria-pressed={showDirections}
           onPointerDown={event=>event.stopPropagation()} onClick={()=>setShowDirections(value=>!value)}
           title="箭头表示合盒后文字的上方。仅用于编辑，不会印刷。">↑ 文字朝向</button>
+        {showDirections && directionInfo && <span className="direction-info">{directionInfo}</span>}
         {renderedUrl ? (
           <div
             className="dieline-2d-sheet"
@@ -351,14 +354,14 @@ export function DielinePreview2D({
           >
             <img ref={canvasHostRef} src={renderedUrl} alt="2D 印刷平面刀模展开图" draggable={false} />
             <PanelDirections imageRef={canvasHostRef} layout={layout} selected={selectedFaceId}
-              zoom={zoom} visible={showDirections} onSelect={onSelectFace}/>
+              zoom={zoom} visible={showDirections} onSelect={onSelectFace} onDescribe={setDirectionInfo}/>
           </div>
         ) : (
           <div className="preview-boot light">{rendering ? "正在合成 2D 印刷刀模图..." : renderError ? "刀模预览生成失败，请检查图稿或调整尺寸" : "等待生成刀模预览"}</div>
         )}
       </div>
 
-      <div className="dieline-spec-bar">
+      <div className="dieline-spec-bar" data-expanded={expandedSpecs}>
         <strong>{layout.templateLabel}</strong>
         <span>制造 <b>{mfg.length}×{mfg.width}×{mfg.height}</b></span>
         <span>内 <b>{inner.length}×{inner.width}×{inner.height}</b></span>
@@ -366,6 +369,8 @@ export function DielinePreview2D({
         <span>纸厚 <b>{layout.boardThickness}mm</b></span>
         <span>展开 <b>{Math.round(layout.contentWidth)}×{Math.round(layout.contentHeight)}mm</b></span>
         {softProofActive && <span className="spec-proof-badge">CMYK 软打样预览</span>}
+        <button className="spec-toggle" type="button" aria-expanded={expandedSpecs}
+          onClick={()=>setExpandedSpecs(!expandedSpecs)}>{expandedSpecs?"收起":"尺寸详情"}</button>
       </div>
     </div>
   );

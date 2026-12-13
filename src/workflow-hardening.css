@@ -445,16 +445,16 @@
   }
   .workflow-panel { padding: 6px; }
   .step-list button { grid-template-columns: 34px; min-height: 44px; padding: 5px; }
-  .step-list button > strong,
+  .step-list button .step-index,
   .step-list button > small,
   .step-list button .step-status,
   .workflow-summary { display: none; }
-  .step-list button .step-index { grid-column: 1; grid-row: 1; }
+  .step-list button > strong { grid-column:1; grid-row:1; font-size:11px; white-space:nowrap; }
   .project-name-field { grid-template-columns: minmax(0, 1fr); }
   .project-name-field > span { display: none; }
   .top-actions .history-action { display: none; }
   .top-actions > button:first-child { display: none; }
-  .stage-actions button:nth-child(n+3) { display: none; }
+  .stage-actions > button:nth-child(n+3) { display: none; }
 }
 .mode-tabs button {
   min-height: 32px;

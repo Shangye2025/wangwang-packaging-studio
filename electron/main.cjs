@@ -2,7 +2,7 @@ const path = require("node:path");
 const fs = require("node:fs/promises");
 const fsSync = require("node:fs");
 const { pathToFileURL } = require("node:url");
-const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell, screen } = require("electron");
 const { readAiSettings, saveAiSettings, clearAiSettings } = require("./secure-store.cjs");
 const aiProviders = require("./ai-providers/index.cjs");
 const { outlinePdf, getPressEngineStatus } = require("./pdf-outlines.cjs");
@@ -166,11 +166,12 @@ async function loadProject(filePath) {
 }
 
 function createMainWindow() {
+  const {width, height} = screen.getPrimaryDisplay().workAreaSize;
   const window = new BrowserWindow({
-    width: 1440,
-    height: 920,
-    minWidth: 1180,
-    minHeight: 760,
+    width: Math.min(1440, width),
+    height: Math.min(920, height),
+    minWidth: Math.min(960, width),
+    minHeight: Math.min(600, height),
     title: "汪汪队包装生成",
     icon: path.join(__dirname, "..", "build", "icon.ico"),
     frame: false,

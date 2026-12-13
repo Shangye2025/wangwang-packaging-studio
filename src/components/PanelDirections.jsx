@@ -24,7 +24,7 @@ export function panelGuide(p,layout) {
   return {label:p.label,angle:p.id==="hang-card"?0:null};
 }
 
-export function PanelDirections({imageRef,layout,selected,zoom,visible,onSelect}) {
+export function PanelDirections({imageRef,layout,selected,zoom,visible,onSelect,onDescribe}) {
   const [size,setSize]=useState({w:0,h:0});
   useEffect(()=>{
     const image=imageRef.current;
@@ -41,14 +41,17 @@ export function PanelDirections({imageRef,layout,selected,zoom,visible,onSelect}
       const {label,face,angle}=panelGuide(p,layout);
       const active=Boolean(face && face===selected);
       const w=p.width/unit,h=p.height/unit;
-      const letter=face?12:10.5;
-      const text=label?.length*letter+12;
-      const showLabel=visible && label && w>text && h>letter+6;
-      const showArrow=visible && angle!==null && w>=12 && h>=13 && (!showLabel || w>text+14);
+      const compact=h<22 || w<54;
+      const letter=compact?10:face?12:10.5;
+      const text=label?.length*letter+(compact?6:12);
+      const showArrow=visible && angle!==null && w>=13 && h>=13;
+      const showLabel=visible && label && w>=text+(showArrow?14:0) && h>=letter+5;
       const rw=showLabel ? text+(showArrow?14:0) : 14;
-      const rh=showLabel ? letter+8 : 14;
+      const rh=showLabel ? letter+(compact?5:8) : 14;
       const title=label+(angle===null?"":"，文字朝"+arrowNames[((angle+360)%360)/90]);
       return <g key={p.id} data-panel={p.id} data-face={face} data-rotation={angle} aria-label={title}
+        onPointerEnter={()=>onDescribe?.(title)} onPointerLeave={()=>onDescribe?.("")}
+        onFocus={()=>onDescribe?.(title)} onBlur={()=>onDescribe?.("")}
         role={face?"button":"img"} tabIndex={face?0:undefined} aria-pressed={face?active:undefined}
         onKeyDown={event=>{if (face && ["Enter"," "].includes(event.key)) {event.preventDefault();onSelect(face);}}}>
         <title>{title}</title>
