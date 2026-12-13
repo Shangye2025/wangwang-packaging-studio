@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("packagingStudioDesktop", {
   appendExportLog: entry => ipcRenderer.invoke("export:diagnostics-append", entry),
   showExportLog: () => ipcRenderer.invoke("export:diagnostics-show"),
   outlinePdf: (bytes) => ipcRenderer.invoke("print:outline-pdf", bytes),
+  getPressEngineStatus: () => ipcRenderer.invoke("print:engine-status"),
   saveProjectFile: (project) => ipcRenderer.invoke("project:save-file", project),
   openProjectFile: () => ipcRenderer.invoke("project:open-file"),
   saveProjectFolder: (project) => ipcRenderer.invoke("project:save-folder", project),

@@ -20,6 +20,8 @@ function pass(label) {
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const packaged = Boolean(process.env.PRESS_EXE);
 const env = {...process.env, VITE_DEV_SERVER_URL: packaged ? "" : process.env.APP_URL || "", ELECTRON_SMOKE_TEST:""};
+env.TEMP = profile;
+env.TMP = profile;
 delete env.ELECTRON_RUN_AS_NODE;
 await fs.mkdir(out,{recursive:true});
 await fs.mkdir(profile,{recursive:true});
@@ -204,6 +206,19 @@ try {
   await screenshot("reopen");
   pass("process restart after removing the only input file, six faces restored");
   await step("导出");
+  if (process.env.FLOW_TEXT_PDF) {
+    const engine = await page.evaluate(()=>window.packagingStudioDesktop.getPressEngineStatus());
+    assert.ok(engine.ok && engine.bundled, JSON.stringify(engine));
+    report.engine = engine;
+    const input = await fs.readFile(process.env.FLOW_TEXT_PDF);
+    const converted = await page.evaluate(async text => {
+      const bytes = Uint8Array.from(atob(text),c=>c.charCodeAt(0));
+      const result = await window.packagingStudioDesktop.outlinePdf(bytes);
+      return Array.from(result.bytes);
+    },input.toString("base64"));
+    await fs.writeFile(path.join(out,"outlined.pdf"),Buffer.from(converted));
+    pass("real embedded Chinese lettering converted via preload and bundled Ghostscript");
+  }
   const clean=await exportFile(()=>button(/导出 1:1 四色印刷净稿 PDF/).click());
   assert.ok(clean.bytes.length>250000 && clean.bytes.subarray(0,5).toString()==="%PDF-");
   assert.ok(clean.file.includes(name));

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { GlassSelect } from "./GlassSelect.jsx";
 import { InspectorSection } from "./InspectorSection.jsx";
 import { SegmentedControl } from "./SegmentedControl.jsx";
@@ -13,6 +13,29 @@ import {
   RENDERING_INTENTS,
   RGB_COLOR_SPACES,
 } from "../utils/color-profile.js";
+
+function EngineStatus({api}) {
+  const [status, setStatus] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!api?.getPressEngineStatus) return;
+    let live = true;
+    setStatus(null);
+    api.getPressEngineStatus().then(result => {
+      if (live) setStatus(result);
+    }).catch(() => {
+      if (live) setStatus({ok:false, error:"无法读取转曲引擎状态，请重启桌面程序。"});
+    });
+    return () => { live = false; };
+  }, [api, attempt]);
+  if (!api?.getPressEngineStatus) return <p className="color-mode-note">PDF 字体转曲需在桌面版使用。</p>;
+  return <div className="engine-status">
+    <p role="status" className={status?.ok === false ? "hint-note warning-note" : "color-mode-note"}>
+      {!status ? "正在检测转曲引擎…" : status.ok ? `转曲可用 · ${status.bundled ? "内置" : "系统"} Ghostscript ${status.version}` : status.error}
+    </p>
+    {status && !status.ok && <button type="button" onClick={() => setAttempt(value=>value+1)}>重新检测转曲引擎</button>}
+  </div>;
+}
 
 export function ExportInspector({
   pressDpi = 300,
@@ -110,6 +133,7 @@ export function ExportInspector({
         {craftCount > 0 && <label><input type="checkbox" checked={separateFinishing} onChange={event => setSeparateFinishing(event.target.checked)} />仅交四色与刀模，烫印或光油工艺版另交</label>}
         <button className="primary-action full" type="button" disabled={busy} onClick={() => onExportPressZip({separateFinishing})}>导出商业印刷交付包 ZIP</button>
         <button className="full" type="button" disabled={busy} onClick={() => onExportOutlined({separateFinishing})}>导出转曲印刷版 ZIP</button>
+        <EngineStatus api={desktopApi} />
         <p className="color-mode-note">将支持的原稿文字转成矢量轮廓。位图保持原有像素。</p>
         <button className="full" type="button" disabled={busy} onClick={onExportEditable}>导出可编辑源文件 ZIP</button>
         <p className="color-mode-note">包含可重新打开的工程、分层 SVG 和保留的原始素材。</p>

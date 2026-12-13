@@ -79,4 +79,14 @@ for job in report["exports"]:
     result["sheets"].append(info)
     print("PASS", json.dumps(info))
 assert result["sheets"] and result["sheets"][0]["variant"]=="clean"
+if report.get("engine"):
+    outlined = PdfReader(folder/"outlined.pdf").pages[0]
+    assert not outlined["/Resources"].get("/Font") and not outlined.extract_text().strip()
+    assert sum(op in {b"c",b"l"} for _,op in outlined.get_contents().operations) > 40
+    subprocess.run([str(engine), "-dSAFER", "-dBATCH", "-dNOPAUSE", "-q", "-dPDFSTOPONERROR",
+                    "-sDEVICE=png16m", "-dGraphicsAlphaBits=4", "-r144", "-sOutputFile=outlined.png",
+                    "-f", "outlined.pdf"], cwd=folder, check=True, timeout=90)
+    assert np.asarray(Image.open(folder/"outlined.png")).std()>10
+    result["outlined"]=True
+    print("PASS embedded Chinese text replaced by real vector paths")
 (folder/"inspection.json").write_text(json.dumps(result,indent=2),encoding="utf-8")

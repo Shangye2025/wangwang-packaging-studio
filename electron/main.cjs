@@ -5,7 +5,7 @@ const { pathToFileURL } = require("node:url");
 const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
 const { readAiSettings, saveAiSettings, clearAiSettings } = require("./secure-store.cjs");
 const aiProviders = require("./ai-providers/index.cjs");
-const { outlinePdf } = require("./pdf-outlines.cjs");
+const { outlinePdf, getPressEngineStatus } = require("./pdf-outlines.cjs");
 const { createProjectLibrary } = require("./project-library.cjs");
 const { createRecoveryStore } = require("./recovery-store.cjs");
 require("./export-monitor.cjs").registerExportMonitor({ app, ipcMain, shell });
@@ -319,6 +319,7 @@ registerProjectLibraryHandler("project-library:delete-version", (library, projec
 registerProjectLibraryHandler("project-library:restore-version", (library, projectId, versionId, options) => library.restoreVersion(projectId, versionId, options));
 
 ipcMain.handle("print:outline-pdf", (_event, bytes) => outlinePdf(bytes));
+ipcMain.handle("print:engine-status", () => getPressEngineStatus());
 
 ipcMain.handle("project:save-file", async (_event, project) => {
   const defaultName = `${safeFileName(project?.project?.name || project?.name)}.json`;
