@@ -41,6 +41,7 @@ import { useAiController } from "./hooks/useAiController.js";
 import { useExportController } from "./hooks/useExportController.js";
 import { recommendedBleedMm } from "./domain/press-margins.js";
 import { useExportMonitor } from "./hooks/useExportMonitor.js";
+import { releaseArtworkCache } from "./utils/press-artwork.js";
 import { ExportProgress } from "./components/ExportProgress.jsx";
 import {
   boxTypes,
@@ -73,6 +74,7 @@ applyThemeToDocument(initialThemeId);
 const assetPath = (filePath) => `${import.meta.env.BASE_URL}${filePath}`.replace(/\/{2,}/g, "/");
 
 function App({ workspace, initialTab }) {
+  useEffect(()=>releaseArtworkCache,[]);
   const previousUi = initialTab.ui || {};
   const assetReads = useRef(0);
   const dragRef = useRef(null);

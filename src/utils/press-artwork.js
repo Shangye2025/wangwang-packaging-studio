@@ -25,6 +25,18 @@ function pathFor(polygon) {
 }
 
 const imageCache = new Map();
+const pixelCosts = new Map();
+const decodedBudget = 28_000_000;
+
+export function releaseArtworkCache() {
+  imageCache.clear();
+  pixelCosts.clear();
+}
+
+function forget(url) {
+  imageCache.delete(url);
+  pixelCosts.delete(url);
+}
 
 export function loadHtmlImage(url) {
   if (!url) return Promise.resolve(null);
@@ -32,11 +44,22 @@ export function loadHtmlImage(url) {
   const promise = new Promise((resolve) => {
     const image = new Image();
     image.crossOrigin = "anonymous";
-    image.onload = () => resolve(image);
-    image.onerror = () => { imageCache.delete(url); resolve(null); };
+    image.onload = () => {
+      if (imageCache.get(url)===promise) {
+        pixelCosts.set(url,image.naturalWidth*image.naturalHeight);
+        let total=Array.from(pixelCosts.values()).reduce((sum,px)=>sum+px,0);
+        for(const [key,px] of pixelCosts) {
+          if (total<=decodedBudget) break;
+          forget(key);
+          total-=px;
+        }
+      }
+      resolve(image);
+    };
+    image.onerror = () => { if (imageCache.get(url)===promise) forget(url); resolve(null); };
     image.src = url;
   });
-  if (imageCache.size >= 16) imageCache.delete(imageCache.keys().next().value);
+  if (imageCache.size >= 16) forget(imageCache.keys().next().value);
   imageCache.set(url, promise);
   return promise;
 }
@@ -59,6 +82,8 @@ export async function preparePressSheet(layout, opts) {
   const sheet = original?.keepSheet ? await decodeArtwork(original.url) : sheetUrl ? await decodeArtwork(sheetUrl) : null;
   const decoded = original && {...original, url:sheet || await decodeArtwork(original.url)};
   const material = new Path2D();
+  const bleedPath = new Path2D();
+  for (const polygon of layout.bleedContours || []) bleedPath.addPath(pathFor(polygon));
   const glue = new Path2D();
   const panelPaths = new Map();
   for (const panel of layout.panels) {
@@ -84,7 +109,7 @@ export async function preparePressSheet(layout, opts) {
     if (!layer?.url) continue;
     slots.push({ ...slot, layer, img: await decodeArtwork(layer.url), path: panelPaths.get(slot.panel.id) });
   }
-  return { layout, fill, material, glue, sheet, original:decoded, aligned: Boolean(signature), slots };
+  return { layout, fill, material, bleedPath, glue, sheet, original:decoded, aligned: Boolean(signature), slots };
 }
 
 function drawOriginalSheet(ctx, source) {
@@ -122,11 +147,17 @@ function paintOriginalFace(ctx, source, id, width, height) {
 
 // Place the original image directly in paper coordinates. Splitting a large sheet into
 // RIP-sized bands must never rasterize a face into a smaller intermediate texture.
-function paintSlot(ctx, { panel, region, rotate, size, layer, img, path, source, faceId }, fill) {
+function paintSlot(ctx, { panel, region, rotate, size, layer, img, path, source, faceId }, fill, extra=0) {
   ctx.save();
-  ctx.clip(path);
-  ctx.fillStyle = fill;
-  ctx.fillRect(panel.x, panel.y, panel.width, panel.height);
+  if (extra>0) {
+    ctx.beginPath();
+    ctx.rect(panel.x-extra,panel.y-extra,panel.width+2*extra,panel.height+2*extra);
+    ctx.clip();
+  } else {
+    ctx.clip(path);
+    ctx.fillStyle = fill;
+    ctx.fillRect(panel.x, panel.y, panel.width, panel.height);
+  }
   ctx.translate(panel.x + panel.width / 2, panel.y + panel.height / 2);
   ctx.rotate(rotate * Math.PI / 180);
   const quarter = Math.abs(rotate % 180) === 90;
@@ -233,6 +264,19 @@ export function renderPressTile(sheet, frame, x, y, width, height, transparentWa
     ctx.restore();
   }
   for (const slot of slots) paintSlot(ctx, slot, fill);
+  // Preserve real overscan (e.g. a photograph continuing past a cut) behind
+  // opaque board. Edge extension below only supplies missing waste pixels.
+  if (layout.bleedMm>0 && layout.bleedContours?.length) {
+    ctx.save();
+    ctx.clip(sheet.bleedPath,"evenodd");
+    ctx.globalCompositeOperation="destination-over";
+    for (const slot of slots) {
+      if (!slot.source) paintSlot(ctx,slot,fill,layout.bleedMm);
+    }
+    if (sheet.original?.keepSheet) drawOriginalSheet(ctx,sheet.original);
+    else if (sheet.sheet && sheet.aligned) ctx.drawImage(sheet.sheet,0,0,layout.sheetWidth,layout.sheetHeight);
+    ctx.restore();
+  }
   // A glue ear has no ink to extend. Exclude it from the edge sampling so its
   // paper white cannot steal a neighbouring printed edge's bleed in shared waste.
   ctx.save();

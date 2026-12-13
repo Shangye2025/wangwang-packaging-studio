@@ -64,6 +64,14 @@ try {
     const white=await risk(layout,{...base,url:art.c.toDataURL()});
     check(white.includes("missing"),"transparent rim was not flagged "+JSON.stringify(white));
     results.push("insufficient bleed, filled bleed, exposed substrate, transparent rim");
+    art.ctx.fillStyle="#12855e"; art.ctx.fillRect(0,0,1500,1000);
+    art.ctx.fillStyle="#c12748"; art.ctx.fillRect(0,0,105,1000);
+    const bleedSheet=await preparePressSheet(layout,{textures:{front:{...base,url:art.c.toDataURL(),scale:1.2}}});
+    const position=getFaceSlots(layout).front[0].panel;
+    const frame={...getPressFrame(layout),sx:10,sy:10};
+    const atX=mm=>renderPressTile(bleedSheet,frame,Math.round((position.x-frame.x+mm)*10), Math.round((position.y+position.height/2-frame.y)*10),1,1).data;
+    check(atX(-2.5)[0]===193 && atX(.5)[0]===18,"the overscan beyond the cut was replaced by a stretched edge");
+    results.push("real artwork preserved 2.5 mm outside the cut while the panel stays unchanged");
     const rsc=buildDielineLayout({...config,templateId:"rsc-0201"});
     const reduced=await reviewPressJob(rsc,{pressDpi:200,textures:{front:{...base,sourcePixelWidth:660}}});
     check(reduced.issues.some(i=>i.id==="resolution") && reduced.sourceDpi.front>=200,"missing 300 DPI warning for a 200 DPI job");
