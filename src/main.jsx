@@ -86,7 +86,6 @@ function App({ workspace, initialTab }) {
   const [snapGuides, setSnapGuides] = useState(null);
   const [projectName, setProjectName] = useState("未命名包装");
   const [dimensions, setDimensions] = useState({ length: 480, width: 330, height: 120 });
-  const [previewDimensions, setPreviewDimensions] = useState({ length: 480, width: 330, height: 120 });
   const [textures, setTextures] = useState(starterTextures);
   const [craftLayers, setCraftLayers] = useState(starterCraftLayers);
   const [projects, setProjects] = useState([]);
@@ -335,11 +334,6 @@ function App({ workspace, initialTab }) {
     };
     boxOpenAnimRef.current = requestAnimationFrame(step);
   }
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setPreviewDimensions(dimensions), 120);
-    return () => window.clearTimeout(timer);
-  }, [dimensions]);
 
   useEffect(() => {
     const handleKeyDown = (event) => {
@@ -1073,7 +1067,6 @@ function App({ workspace, initialTab }) {
     hydrateProject(initialTab.project);
     setActiveProjectId(initialTab.projectId ?? null);
     setIsDirty(Boolean(initialTab.dirty));
-    setPreviewDimensions(dimensionsMm(initialTab.project.dimensions));
     setActiveStep(previousUi.activeStep || "box");
     setActiveLayerMode(previousUi.activeLayerMode || "print");
     setSelectedFaceId(previousUi.selectedFaceId || "front");
@@ -1267,7 +1260,7 @@ function App({ workspace, initialTab }) {
         activeStep={activeStep}
         loadedCount={loadedCount}
         craftCount={craftCount}
-        dimensions={previewDimensions}
+        dimensions={dimensions}
         statuses={workflowStatuses}
         onSwitchStep={switchStep}
       />}

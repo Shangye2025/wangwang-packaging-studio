@@ -12,7 +12,7 @@ for (const dir of [reportsDir, screenshotsDir, downloadsDir]) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
-const edgePath = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+const browserPath = process.env.BROWSER_PATH || "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
 const appUrl = process.env.APP_URL || "http://127.0.0.1:5174/";
 const results = [];
 
@@ -154,7 +154,7 @@ async function chooseGlassOption(page, label, optionName) {
 }
 
 const browser = await chromium.launch({
-  executablePath: edgePath,
+  executablePath: browserPath,
   headless: true,
 });
 
@@ -274,7 +274,7 @@ try {
   await page.locator(".step-list button").filter({ hasText: "印刷图" }).click();
   const printSectionNames = ["包装面", "图片与蒙版", "变换"];
   const printSectionsReady = await Promise.all(printSectionNames.map(async (name) => {
-    const control = page.getByRole("button", { name: new RegExp(name) });
+    const control = page.locator(".print-craft-inspector .inspector-section-toggle").filter({hasText:name});
     return await control.count() === 1 && await control.getAttribute("aria-expanded") !== null;
   }));
   record("print inspector groups face image and transform controls", printSectionsReady.every(Boolean), printSectionNames.join("、"));
@@ -407,9 +407,10 @@ try {
     missingDeliveryEntries.length ? `missing: ${missingDeliveryEntries.join(", ")}` : `${deliveryEntries.length} entries`,
   );
 
-  await page.getByRole("button", { name: /顶面/ }).first().click();
+  await page.locator(".face-grid .face-tile").filter({hasText:"顶面"}).click();
+  const clearCraft=page.getByRole("button",{name:"清除顶面工艺层",exact:true});
   const craftImagesBeforeClear = await page.locator(".face-tile-preview img").count();
-  await page.getByRole("button", { name: "Clear" }).first().click();
+  await clearCraft.click();
   await page.waitForTimeout(200);
   const craftImagesAfterClear = await page.locator(".face-tile-preview img").count();
   record(
@@ -421,7 +422,7 @@ try {
   record("empty craft face offers real craft presets", await presetBorderButton.isVisible(), `${await presetBorderButton.count()} preset buttons`);
   await presetBorderButton.click();
   await page.waitForTimeout(160);
-  record("craft border preset creates a craft mask", await page.getByRole("button", { name: "Clear" }).count() > 0, `${await page.getByRole("button", { name: "Clear" }).count()} clear controls`);
+  record("craft border preset creates a craft mask", await clearCraft.count() === 1, "one clear action for the selected face");
   await page.getByRole("button", { name: "自由编辑蒙版" }).click();
   const maskCanvas = page.locator(".mask-canvas-shell canvas");
   await maskCanvas.waitFor({ state: "visible" });
@@ -438,7 +439,7 @@ try {
   await maskCanvas.click({ position: { x: 120, y: 120 } });
   await page.getByRole("button", { name: "保存蒙版" }).click();
   await page.waitForTimeout(160);
-  record("craft mask editor draws and saves a real mask", await page.locator(".mask-editor-backdrop").count() === 0 && await page.getByRole("button", { name: "Clear" }).count() > 0, `editor=${await page.locator(".mask-editor-backdrop").count()}`);
+  record("craft mask editor draws and saves a real mask", await page.locator(".mask-editor-backdrop").count() === 0 && await clearCraft.count() === 1, `editor=${await page.locator(".mask-editor-backdrop").count()}`);
 
   await page.locator(".step-list button").filter({ hasText: "导出" }).click();
   await chooseGlassOption(page, "PNG 背景", "透明背景");
