@@ -9,6 +9,7 @@ import {encodedPng,renderStudioPng} from "../utils/preview-capture.js";
 import { buildArticulatedPackageModel, STUDIO_FLOOR_Y, CONTACT_SHADOW_Y } from "../utils/box-rig.js";
 
 const foilRoughnessCache = new Map();
+let liveScenes=0;
 
 const DEFAULT_STAGE_BACKDROP = {
   top: "#1b1e24",
@@ -88,11 +89,19 @@ function getPrintMaterialOptions(settings) {
 function loadFaceMap(material, info, aspect, background, pending, isMask = false) {
   const image = new Image();
   image.crossOrigin = "anonymous";
-  let disposed = false;
-  material.addEventListener("dispose", () => { disposed = true; });
   const ready = new Promise((resolve, reject) => {
+    function detach() {
+      image.onload=image.onerror=null;
+      material.removeEventListener("dispose",cancelLoad);
+    }
+    function cancelLoad() {
+      detach();
+      image.removeAttribute("src");
+      resolve();
+    }
+    material.addEventListener("dispose",cancelLoad);
     image.onload = () => {
-      if (disposed) { resolve(); return; }
+      detach();
       try {
         const edge = Math.min(2048, Math.max(image.naturalWidth, image.naturalHeight));
         const canvas = renderFaceCanvas(image, info, edge * Math.min(1, aspect), edge / Math.max(1, aspect), background);
@@ -113,7 +122,10 @@ function loadFaceMap(material, info, aspect, background, pending, isMask = false
         resolve();
       } catch (error) { reject(error); }
     };
-    image.onerror = () => reject(new Error(`无法读取贴图 ${info.name || ""}`));
+    image.onerror = () => {
+      detach();
+      reject(new Error(`无法读取贴图 ${info.name || ""}`));
+    };
     image.src = info.url;
   });
   pending.push(ready);
@@ -195,7 +207,10 @@ function makeCraftMaterial(layerInfo, settings, faceAspect, pending) {
 }
 
 function disposeMaterial(material) {
-  if (material?.map && !material.userData?.sharedMap) material.map.dispose();
+  if (material?.map && !material.userData?.sharedMap) {
+    material.map.dispose();
+    material.map=null;
+  }
   if (material?.alphaMap) material.alphaMap.dispose();
   if (material?.roughnessMap) material.roughnessMap.dispose();
   material?.dispose();
@@ -664,6 +679,26 @@ export function BoxPreview({
     canvas.addEventListener("pointermove", pointerMove);
     canvas.addEventListener("pointerup", pointerUp);
     canvas.addEventListener("pointercancel", clearPress);
+    const lost=event=>{
+      event.preventDefault();
+      host.dataset.context="lost";
+      status.hidden=false;
+    };
+    const restored=()=>{
+      status.hidden=true;
+      host.dataset.context="ready";
+      invalidate();
+    };
+    const status=document.createElement("div");
+    status.className="preview-boot webgl-interrupted";
+    status.textContent="显卡连接中断。正在等待恢复，也可以切换到 2D 刀模后再打开 3D。";
+    status.hidden=true;
+    status.setAttribute("role","alert");
+    host.appendChild(status);
+    canvas.addEventListener("webglcontextlost",lost);
+    canvas.addEventListener("webglcontextrestored",restored);
+    host.dataset.context="ready";
+    liveScenes++;
 
     const api = {
       resetView: () => {
@@ -726,6 +761,9 @@ export function BoxPreview({
       canvas.removeEventListener("pointermove", pointerMove);
       canvas.removeEventListener("pointerup", pointerUp);
       canvas.removeEventListener("pointercancel", clearPress);
+      canvas.removeEventListener("webglcontextlost",lost);
+      canvas.removeEventListener("webglcontextrestored",restored);
+      status.remove();
       modelReadyRef.current = null;
       [activeModelRef.current, pendingModelRef.current].filter(Boolean).forEach((model) => {
         disposeObjectTree(model);
@@ -739,8 +777,17 @@ export function BoxPreview({
       floor.geometry.dispose();
       floor.material.dispose();
       keyLight.shadow.dispose();
+      if (--liveScenes===0) {
+        for(const texture of foilRoughnessCache.values()) texture.dispose();
+        foilRoughnessCache.clear();
+        contactShadowTextureCache.texture?.dispose();
+        contactShadowTextureCache.texture=null;
+      }
+      scene.clear();
+      renderer.renderLists.dispose();
       renderer.dispose();
-      host.removeChild(renderer.domElement);
+      renderer.forceContextLoss();
+      renderer.domElement.remove();
       sceneRef.current=null;
       onReady(null);
     };
@@ -783,6 +830,7 @@ export function BoxPreview({
       installSelection(model);
       selectModelFace(model,selectedRef.current);
       activeModelRef.current = model;
+      hostRef.current.dataset.model=dielineTemplate;
       pendingModelRef.current = null;
       const fitKey = model.userData?.fitKey || "";
       if (fitKey !== refs.lastFitKey) {

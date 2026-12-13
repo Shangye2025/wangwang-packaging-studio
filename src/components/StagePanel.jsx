@@ -1,11 +1,11 @@
-import { lazy, Suspense, useMemo } from "react";
+import { useMemo } from "react";
 import { computeDimensionTriple } from "../domain/dieline-engine.js";
 import { SegmentedControl } from "./SegmentedControl.jsx";
 import { DielinePreview2D } from "./DielinePreview2D.jsx";
 import { getStructureOpenMeta } from "../utils/box-rig.js";
 import "./stage-tools.css";
 
-const BoxPreview = lazy(() => import("./BoxPreview.jsx").then((module) => ({ default: module.BoxPreview })));
+import PreviewSurface from "./PreviewSurface.jsx";
 
 export function StagePanel({
   projectName,
@@ -125,8 +125,10 @@ export function StagePanel({
           </div>
         )}
         <div className={`stage-layer stage-layer-3d ${show3d ? "is-active" : "is-hidden"} ${stageView === "split" ? "split-pane" : ""}`}>
-          <Suspense fallback={<div className="preview-boot" role="status">正在加载 3D 预览</div>}>
-            <BoxPreview
+            <PreviewSurface
+              visible={show3d}
+              exporting={exporting}
+              onOpen2d={()=>onChangeStageView("2d")}
               boxType={boxType}
               dielineTemplate={dielineTemplate}
               boardThickness={boardThickness}
@@ -143,7 +145,6 @@ export function StagePanel({
               transparentPreview={exportBackground === "transparent"}
               onReady={onPreviewReady}
             />
-          </Suspense>
           {show3d && <div className="model-views" role="group" aria-label="3D 快捷视角">
             {[["front","正视"],["top","顶视"],["iso","等轴测"],["hero","复位"]].map(([view,label])=>
               <button key={view} type="button" aria-label={view==="hero"?"视角复位":label} aria-pressed={(cameraState?.view||"hero")===view}

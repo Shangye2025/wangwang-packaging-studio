@@ -32,7 +32,7 @@ export async function renderStudioPng({scene,renderer,controls,camera,host,optio
   const gl=renderer.getContext();
   const limit=Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
   if (gl.isContextLost() || limit<512) throw new Error("显卡未就绪，请重新打开预览或更新显卡驱动。");
-  const guard=2, scale=1.5, max=Math.min(1280,2*Math.floor((limit/scale-2*guard)/2));
+  const guard=2, scale=1.5, max=Math.min(960,2*Math.floor((limit/scale-2*guard)/2));
   const cols=Math.ceil(width/max), rows=Math.ceil(height/max);
   const w=2*Math.ceil(width/cols/2), h=2*Math.ceil(height/rows/2);
   const live=renderer.domElement;

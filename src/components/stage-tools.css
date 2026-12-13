@@ -1,4 +1,8 @@
 .dieline-2d-sheet {position:relative}
+.preview-boot.webgl-fallback {display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;max-width:420px;margin:auto;text-align:center;line-height:1.6;padding:12px;color:var(--th-text)}
+.preview-boot.webgl-fallback button {color:var(--th-text);background:var(--th-btn-bg);border:1px solid var(--th-border);padding:6px 15px;border-radius:8px}
+.webgl-interrupted[hidden] {display:none!important}
+.webgl-interrupted:not([hidden]) {position:absolute;inset:0;padding:20px;background:var(--th-stage-bg);color:var(--th-text)}
 .panel-directions {position:absolute; flex:none; pointer-events:none; overflow:visible}
 .panel-directions [role="button"] {pointer-events:all; cursor:pointer; outline:none}
 .panel-directions [role="button"]:hover > polygon,
