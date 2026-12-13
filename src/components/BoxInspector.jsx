@@ -131,6 +131,7 @@ export function BoxInspector({
             { value: "白卡纸 / SBS", label: "白卡纸 / SBS" },
             { value: "灰底白纸", label: "灰底白纸" },
             { value: "铜版纸", label: "铜版纸" },
+            { value: "瓦楞纸", label: "瓦楞纸" },
           ]}
           onChange={(paper) => onRenderSettingChange({ paper })}
         />
@@ -147,6 +148,13 @@ export function BoxInspector({
           ]}
           onChange={(finish) => onRenderSettingChange({ finish })}
         />
+      </label>
+      <label className="select-label">
+        棚拍灯光
+        <GlassSelect ariaLabel="棚拍灯光" value={renderSettings.lighting||"soft"}
+          options={[{value:"soft",label:"柔光棚拍"},{value:"daylight",label:"自然日光"},
+            {value:"warm",label:"暖调侧光"},{value:"rim",label:"冷调轮廓光"}]}
+          onChange={lighting=>onRenderSettingChange({lighting})}/>
       </label>
       <label className="range-label">
         阴影强度

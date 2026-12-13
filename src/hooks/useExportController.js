@@ -252,6 +252,21 @@ export function useExportController({
     return filename.replace(/(\.[^.]+)$/, `-${suffix}$1`);
   }
 
+  async function exportStudioPng(transparent=false) {
+    if (!previewApi) throw new Error("3D 预览尚未就绪");
+    monitor.step(4,"准备 4K 效果图");
+    const captured=await previewApi.capturePng({studioPng:true,background:transparent?"transparent":"solid",
+      studioColor:renderSettings.studioColor,signal:monitor.signal(),onProgress:fraction=>{
+        monitor.step(5+83*fraction,fraction<1?"分块渲染当前视角":"抗锯齿合成与 PNG 编码");
+      }});
+    if (!captured?.blob?.size) throw new Error("未得到有效的 PNG 画面，请检查显卡或降低模型复杂度。");
+    const filename=safeFileName(projectName)+"-"+(transparent?"transparent":"studio")+"-"+captured.width+"x"+captured.height+".png";
+    await monitor.save(captured.blob,filename);
+    if(desktopApi) rememberDownloadsFolder();
+    setDesktopMessage("已导出高清效果图 · "+filename);
+    return {filename,size:captured.blob.size};
+  }
+
   async function exportSinglePng() {
     monitor.step(12, "渲染 3D 参考图");
     const captured = await previewApi?.capturePng({ ...pngExportOptions, download: false });
@@ -518,6 +533,7 @@ export function useExportController({
 
   return {
     rememberDownloadsFolder,
+    exportStudioPng,
     exportSinglePng,
     exportSingleCmykTiff,
     exportMultiViewPng,

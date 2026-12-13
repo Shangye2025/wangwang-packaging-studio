@@ -272,8 +272,9 @@ function App({ workspace, initialTab }) {
   const {
     rememberDownloadsFolder, exportSinglePng, exportSingleCmykTiff, exportMultiViewPng, exportGlb, exportDeliveryZip, exportPressZip,
     exportAiPromptPack, exportDielineSvg, exportDielinePdf, exportDielineTiff, exportDielinePng, exportDielineDxf,
-    runExportAction, exportEditableZip,
+    runExportAction, exportEditableZip,exportStudioPng,
   } = exportController;
+  const runStudioExport=transparent=>runExportAction(()=>exportStudioPng(transparent),"导出 4K 高清效果图",{checkPreflight:false});
 
   const aiController = useAiController({
     desktopApi, projectHistory, markDirty, rememberDownloadsFolder, projectName, selectedFace,
@@ -744,7 +745,7 @@ function App({ workspace, initialTab }) {
 
   function updateRenderSettings(updates) {
     const key = Object.keys(updates)[0];
-    projectHistory.checkpoint("材质与渲染", typeof updates[key] === "number" ? 500 : 0, key);
+    projectHistory.checkpoint("材质与渲染", typeof updates[key] === "number" || key==="studioColor" ? 500 : 0, key);
     setRenderSettings((current) => ({ ...current, ...updates }));
     markDirty();
   }
@@ -1266,6 +1267,8 @@ function App({ workspace, initialTab }) {
         cameraState={cameraState}
         onCameraChange={state=>{setCameraState(state);markDirty();}}
         onSetView={view=>previewApi?.setView(view)}
+        onExportStudio={()=>runStudioExport(false)}
+        exporting={Boolean(exportBusy)}
         onLookAtFace={id=>previewApi?.showFace(id)}
         dielineOptions={dielineOptions}
         onChangeDielineOptions={changeDielineOptions}
@@ -1393,6 +1396,9 @@ function App({ workspace, initialTab }) {
         {maskEditor && <CraftMaskEditor faceLabel={faces.find((face) => face.id === maskEditor.faceId)?.label || "当前面"} aspect={({ top: dimensions.length / dimensions.width, bottom: dimensions.length / dimensions.width, front: dimensions.length / dimensions.height, back: dimensions.length / dimensions.height, right: dimensions.width / dimensions.height, left: dimensions.width / dimensions.height })[maskEditor.faceId] || 1} initialDataUrl={maskEditor.initialDataUrl} onSave={saveCraftMaskEditor} onClose={() => setMaskEditor(null)} />}
         {activeStep === "export" && (
           <ExportInspector
+            onExportStudio={runStudioExport}
+            studioColor={/^#[0-9a-f]{6}$/i.test(renderSettings.studioColor)?renderSettings.studioColor:"#f3f1ed"}
+            onStudioColorChange={studioColor=>updateRenderSettings({studioColor})}
             pressDpi={printResult.pressDpi}
             monitor={exportMonitor}
             exportSize={exportSize}

@@ -43,6 +43,8 @@ export function StagePanel({
   onChangeDielineOptions,
   onPreviewReady,
   onSetView,
+  onExportStudio,
+  exporting,
   onLookAtFace,
   cameraState,
   onCameraChange,
@@ -86,6 +88,8 @@ export function StagePanel({
           >
             {focusPreview ? "退出专注" : "专注"}
           </button>
+          {show3d && <button className="studio-quick" type="button" onClick={onExportStudio} disabled={exporting}
+            title="导出当前视角的 3840 像素纯色棚拍图，透明版在导出面板">4K 出图</button>}
           <button type="button" className={activeStep === "print" ? "is-active-tool" : ""} title="编辑印刷图" onClick={onSwitchPrint}>印刷图</button>
           <button type="button" className={activeStep === "craft" ? "is-active-tool" : ""} title="编辑工艺层" onClick={onSwitchCraft}>工艺</button>
         </div>

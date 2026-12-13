@@ -61,6 +61,9 @@ export function ExportInspector({
   onCustomExportSizeChange,
   onExportBackgroundChange,
   onExportPng,
+  onExportStudio,
+  studioColor,
+  onStudioColorChange,
   onExportCmykTiff3d,
   onExportMultiViewPng,
   onExportDeliveryZip,
@@ -128,6 +131,18 @@ export function ExportInspector({
             "只含矢量路径。Cut 为青色实线，Crease 为品红虚线。"}
         </p>
         <button className="primary-action full" type="button" disabled={busy} onClick={() => onExportDielinePdf(pdfKind)}>{pdfBtnLabel}</button>
+      </div>
+      <div className="export-group studio-output">
+        <div className="export-group-head"><strong>高清 3D 效果图</strong><span>长边 3840 px</span></div>
+        <p className="color-mode-note">当前视角 · 1.5 倍超采样 · sRGB PNG</p>
+        <label className="studio-color">棚拍底色
+          <input type="color" aria-label="棚拍底色" value={studioColor} onChange={event=>onStudioColorChange(event.target.value)}/>
+          <span>{studioColor.toUpperCase()}</span>
+        </label>
+        <div className="button-grid two">
+          <button type="button" onClick={()=>onExportStudio(false)} disabled={busy}>导出棚拍 PNG</button>
+          <button type="button" onClick={()=>onExportStudio(true)} disabled={busy}>导出透明 PNG</button>
+        </div>
       </div>
       <div className="export-group">
         <div className="export-group-head"><strong>印厂交付</strong><span>ISO Coated v2 300%</span></div>

@@ -24,6 +24,13 @@
   font-size:12px; font-weight:550; white-space:nowrap; border-radius:7px;
 }
 .model-views button:hover {background:var(--th-btn-hover-bg)}
+.studio-output .studio-color {
+  display:flex;align-items:center;gap:8px;color:var(--th-text);font-size:12px;
+}
+.studio-output .studio-color span {font-variant-numeric:tabular-nums;color:var(--th-muted)}
+.studio-output .studio-color input[type="color"] {margin-left:auto;width:46px;height:26px;border-radius:6px;padding:2px;cursor:pointer}
+.stage-actions .studio-quick {white-space:nowrap}
+.model-views button:focus-visible {outline:2px solid var(--th-accent);outline-offset:-2px}
 .model-views button[aria-pressed="true"] {background:var(--th-accent);color:var(--th-accent-text)}
 @container model-pane (max-width:295px) {
   .model-views button {padding:0 6px; font-size:11px}

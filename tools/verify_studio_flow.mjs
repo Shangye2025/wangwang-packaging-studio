@@ -130,6 +130,8 @@ try {
   assert.match(await field("膜面").innerText(),/哑光膜/);
   await page.keyboard.press("Control+y");
   assert.match(await field("膜面").innerText(),/亮膜/);
+  await field("棚拍灯光").click();
+  await page.getByRole("option",{name:"自然日光",exact:true}).click();
   await field("项目名称").fill(name);
   pass("new template, dimensions and material undo/redo");
   const bytes = Buffer.from(await page.evaluate(()=>{
@@ -209,13 +211,14 @@ try {
     const [entry]=(await lib.list()).data;
     const p=(await lib.read(entry.id)).data.project;
     return {id:p.id,name:p.name,texture:p.textures.front, count:Object.keys(p.sourceFiles).length,amount:p.boxOpenAmount,
-      material:p.renderSettings.finish,dimensions:p.dimensions,board:p.boardThickness,template:p.dielineTemplate,camera:p.cameraState};
+      material:p.renderSettings.finish,lighting:p.renderSettings.lighting,dimensions:p.dimensions,board:p.boardThickness,template:p.dielineTemplate,camera:p.cameraState};
   });
   const {texture,...info}=saved;
   report.project=info;
   assert.equal(saved.name,name);
   assert.deepEqual(saved.dimensions,{length:90,width:64,height:54});
   assert.equal(saved.material,"亮膜");
+  assert.equal(saved.lighting,"daylight");
   assert.equal(saved.amount,0.43);assert.equal(saved.board,.55);
   assert.equal(saved.count,1);
   assert.equal(saved.camera.view,"iso");
@@ -236,7 +239,19 @@ try {
   await pause(1100);
   await screenshot("reopen");
   pass("process restart after removing the only input file, six faces restored");
+  if(process.env.FLOW_HD) {
+    await step("印刷图");
+    await page.locator(".preview-host[data-selected-face]").waitFor();
+    const solid=await exportFile(()=>button("4K 出图").click());
+    assert.ok(solid.bytes.length>120000);
+    pass("current camera solid 4K PNG with preview selection hidden");
+  }
   await step("导出");
+  if(process.env.FLOW_HD) {
+    const transparent=await exportFile(()=>button("导出透明 PNG").click());
+    assert.ok(transparent.bytes.length>120000);
+    pass("current camera transparent 4K PNG");
+  }
   if (process.env.FLOW_TEXT_PDF) {
     const engine = await page.evaluate(()=>window.packagingStudioDesktop.getPressEngineStatus());
     assert.ok(engine.ok && engine.bundled, JSON.stringify(engine));

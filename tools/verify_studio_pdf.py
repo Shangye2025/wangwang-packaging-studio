@@ -89,4 +89,35 @@ if report.get("engine"):
     assert np.asarray(Image.open(folder/"outlined.png")).std()>10
     result["outlined"]=True
     print("PASS embedded Chinese text replaced by real vector paths")
+renders={}
+for job in report["exports"]:
+    name=job["filename"]
+    if not name.endswith(".png"):
+        continue
+    src=folder/name
+    assert hashlib.sha256(src.read_bytes()).hexdigest()==job["sha256"]
+    image=Image.open(src).convert("RGBA")
+    assert max(image.size)==3840 and min(image.size)>900
+    variant="transparent" if "-transparent-" in name else "studio"
+    corner=image.getpixel((0,0))
+    rgba=np.asarray(image)
+    alpha=rgba[:,:,3]
+    assert rgba[:,:,:3].std()>15
+    if variant=="transparent":
+        assert corner[3]==0 and .04<np.mean(alpha==255)<.9
+        assert np.sum((alpha>0) & (alpha<255))>1000
+    else:
+        assert np.all(alpha==255) and np.allclose(corner,(243,241,237,255),atol=1),corner
+    result[variant]={"pixels":image.size,"corner":corner,"bytes":job["bytes"],"partialAlpha":int(np.sum((alpha>0)&(alpha<255)))}
+    renders[variant]=rgba
+    image.thumbnail((1024,820),Image.Resampling.LANCZOS)
+    image.save(folder/(variant+".png"))
+    print("PASS",variant,result[variant])
+if renders:
+    a,b=renders["transparent"],renders["studio"]
+    assert a.shape==b.shape
+    select=a[:,:,3]==255
+    delta=np.abs(a[select,:3].astype(float)-b[select,:3].astype(float))
+    assert delta.mean()<1.4,delta.mean()
+    result["renderMeanError"]=round(float(delta.mean()),3)
 (folder/"inspection.json").write_text(json.dumps(result,indent=2),encoding="utf-8")

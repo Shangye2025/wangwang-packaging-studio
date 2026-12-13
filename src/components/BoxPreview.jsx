@@ -5,6 +5,7 @@ import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { renderFaceCanvas } from "../utils/face-canvas.js";
 import {cameraPresets,validCamera,installSelection,selectModelFace,faceNormal} from "../utils/preview-tools.js";
+import {encodedPng,renderStudioPng} from "../utils/preview-capture.js";
 import { buildArticulatedPackageModel, STUDIO_FLOOR_Y, CONTACT_SHADOW_Y } from "../utils/box-rig.js";
 
 const foilRoughnessCache = new Map();
@@ -65,6 +66,7 @@ function getPrintMaterialOptions(settings) {
     "白卡纸 / SBS": { color: "#ffffff", roughness: 0.68, clearcoat: 0.08 },
     "灰底白纸": { color: "#f1efe8", roughness: 0.78, clearcoat: 0.03 },
     "铜版纸": { color: "#fffaf0", roughness: 0.44, clearcoat: 0.18 },
+    "瓦楞纸": {color:"#f8efe1",roughness:0.84,clearcoat:0.01},
   };
   const finishProfiles = {
     "哑光膜": { roughnessDelta: 0.08, clearcoatDelta: 0.05 },
@@ -351,7 +353,7 @@ export function BoxPreview({
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = THREE.MathUtils.clamp(settings.exposure ?? 0.78, 0.35, 1.2);
@@ -394,6 +396,7 @@ export function BoxPreview({
     keyLight.shadow.camera.far = 30;
     keyLight.shadow.bias = -0.0004;
     keyLight.shadow.normalBias = 0.025;
+    keyLight.shadow.radius = 6;
     keyLight.shadow.camera.updateProjectionMatrix();
     keyLight.target.position.set(0, 0, 0);
     scene.add(keyLight);
@@ -454,11 +457,12 @@ export function BoxPreview({
       controls.update();
     }
 
-    let animationFrame = 0;
+    let animationFrame = 0, capturing=false;
     function invalidate() {
       if (animationFrame) return;
       animationFrame = requestAnimationFrame(() => {
         animationFrame = 0;
+        if (capturing) return;
         controls.update();
         const groundVisible=camera.position.y-controls.target.y>focus.radius*.1;
         floor.visible=groundVisible;
@@ -469,6 +473,7 @@ export function BoxPreview({
     }
     controls.addEventListener("change", invalidate);
     const resize = () => {
+      if(capturing) return;
       const rect = host.getBoundingClientRect();
       if (rect.width < 1 || rect.height < 1) return;
       const previousFit = fitDistance();
@@ -545,6 +550,8 @@ export function BoxPreview({
 
     const capturePng = async (options = {}) => {
       const model = await readyModel();
+      if(capturing) throw new Error("高清渲染进行中，请稍后再试。");
+      if(renderer.getContext().isContextLost()) throw new Error("3D 预览暂不可用，请重新打开项目。");
       const size = options.width ? options : options.size;
       const transparent = options.background === "transparent";
       const originalSize = renderer.getSize(new THREE.Vector2());
@@ -556,10 +563,15 @@ export function BoxPreview({
       const guides=model.getObjectByName("dieline-guides");
       const guidesVisible=guides?.visible;
       const outputCamera = camera.clone();
+      const studio=Boolean(options.studioPng);
+      const amount=openAmountRef.current, revision=sceneRef.current?.revision;
       try {
         selectModelFace(model,null);
         if (guides) guides.visible=false;
-        if (size?.width && size?.height) {
+        if (!studio && size?.width && size?.height) {
+          if (![size.width,size.height].every(n=>Number.isInteger(n) && n>0 && n<=8000) || size.width*size.height>36_000_000) {
+            throw new Error("自定义长边请控制在 8000 像素内，总像素不超过 3600 万。");
+          }
           renderer.setPixelRatio(1);
           renderer.setSize(size.width, size.height, false);
           outputCamera.aspect = size.width / size.height;
@@ -570,25 +582,33 @@ export function BoxPreview({
         scene.background = transparent ? null : sceneRef.current.backdropTexture;
         floor.visible = !transparent && outputCamera.position.y-(options.view?focus.center.y:controls.target.y)>focus.radius*.1;
         if (contact) contact.visible = floor.visible;
+        if (studio) {
+          capturing=true;
+          const result=await renderStudioPng({scene,renderer,controls,camera:outputCamera,host,options,
+            isCurrent:()=>model===activeModelRef.current && amount===openAmountRef.current && revision===sceneRef.current?.revision});
+          return result.encoded.then(blob=>({blob,width:result.width,height:result.height}));
+        }
         renderer.render(scene, outputCamera);
         const prefix = transparent ? "packaging-render-transparent" : "packaging-render";
         const view = options.view ? `-${options.view}` : "";
         const pixels = size?.width ? `-${size.width}x${size.height}` : "";
-        return {
-          dataUrl: renderer.domElement.toDataURL("image/png"),
+        return encodedPng(renderer.domElement).then(dataUrl=>({
+          dataUrl,
           filename: options.filename || `${prefix}${view}${pixels}.png`,
-        };
+        }));
       } finally {
+        capturing=false;
         scene.background = background;
         floor.visible = floorVisible;
         if (contact) contact.visible = contactVisible;
         if (guides) guides.visible=guidesVisible;
         selectModelFace(model,selectedRef.current);
-        if (size?.width && size?.height) {
+        if (sceneRef.current && (studio || (size?.width && size?.height))) {
           renderer.setPixelRatio(pixelRatio);
           renderer.setSize(originalSize.x, originalSize.y, false);
         }
-        renderer.render(scene, camera);
+        if (sceneRef.current && studio) resize();
+        if (sceneRef.current) renderer.render(scene, camera);
       }
     };
 
@@ -688,6 +708,7 @@ export function BoxPreview({
       renderer,
       backdropTexture,
       keyLight,
+      fillLight,ambient,revision:0,
       framePose,
       invalidate,
       lastFitKey: "",
@@ -810,9 +831,8 @@ export function BoxPreview({
     if (!refs?.floor?.material) return;
     const isLightBackdrop = Boolean(stageBackdrop?.isLight);
     refs.isLightBackdrop = isLightBackdrop;
-    refs.floor.material.opacity = isLightBackdrop
-      ? THREE.MathUtils.clamp((settings.shadow ?? 0.62) * 0.45, 0, 0.55)
-      : settings.shadow;
+    refs.floor.material.opacity = THREE.MathUtils.clamp((settings.shadow ?? 0.62) * (isLightBackdrop ? .36 : .44),0,.46);
+    refs.revision++;
     const contact = activeModelRef.current?.getObjectByName("contact-shadow");
     if (contact?.material) {
       contact.material.opacity = THREE.MathUtils.clamp(
@@ -828,8 +848,32 @@ export function BoxPreview({
     const refs = sceneRef.current;
     if (!refs?.renderer) return;
     refs.renderer.toneMappingExposure = THREE.MathUtils.clamp(settings.exposure ?? 0.78, 0.35, 1.2);
+    refs.revision++;
     refs.invalidate();
   }, [settings.exposure]);
+
+  useEffect(()=>{
+    const refs=sceneRef.current;
+    if(!refs) return;
+    const setups={
+      soft:{key:"#fffaf3",fill:"#d7e6fc",sky:"#f6f7fb",power:1.52,hemi:.9,bounce:.56,environment:.85,position:[4,7,5]},
+      daylight:{key:"#f4f9ff",fill:"#fff4df",sky:"#dfefff",power:1.92,hemi:1.08,bounce:.72,environment:1.12,position:[-4,9,5]},
+      warm:{key:"#ffddad",fill:"#dfecff",sky:"#ffefda",power:2.12,hemi:.68,bounce:.4,environment:.78,position:[6,6,2]},
+      rim:{key:"#e4edff",fill:"#ffe7c7",sky:"#cbd5e9",power:2.8,hemi:.55,bounce:.96,environment:.66,position:[-5,5,-3]},
+    };
+    const light=setups[settings.lighting]||setups.soft;
+    refs.keyLight.color.set(light.key);
+    refs.keyLight.position.set(...light.position);
+    refs.keyLight.intensity=light.power;
+    refs.ambient.color.set(light.sky);
+    refs.ambient.intensity=light.hemi;
+    refs.fillLight.color.set(light.fill);
+    refs.fillLight.intensity=light.bounce;
+    refs.fillLight.position.set(-light.position[0],3,light.position[2]<0?6:-2);
+    refs.scene.environmentIntensity=light.environment;
+    refs.revision++;
+    refs.invalidate();
+  },[settings.lighting]);
 
   useEffect(() => {
     const refs = sceneRef.current;

@@ -48,7 +48,7 @@ function remapFrontFaceUv(geometry, subRect) {
 }
 
 function getPaperBoardColors(templateId, settings) {
-  const isCorrugated = templateId === "rsc-0201" || templateId === "mailer-0427";
+  const isCorrugated = settings?.paper==="瓦楞纸" || templateId === "rsc-0201" || templateId === "mailer-0427";
   if (isCorrugated) {
     return { inner: "#d7c2a3", edge: "#bfa580", flap: "#e4d4bc" };
   }
