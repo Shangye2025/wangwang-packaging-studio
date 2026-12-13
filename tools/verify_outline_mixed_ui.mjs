@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { _electron as electron } from "playwright-core";
+import {confirmPressReview} from "./press_review_helper.mjs";
 
 const folder = path.resolve(process.argv[2]);
 const profile = await fs.mkdtemp(path.join(os.tmpdir(), "ww-mixed-outline-"));
@@ -27,10 +28,12 @@ try {
       BrowserWindow.getAllWindows()[0].webContents.session.once("will-download", (_event,item)=>item.setSavePath(destination));
     }, path.join(folder,name));
     await page.locator(".export-menu-list").getByRole("button",{name:label}).click();
+    if (label.startsWith("转曲")) await confirmPressReview(page);
     const view=page.locator(".export-progress");
     await page.waitForFunction(() => ["completed","failed"].includes(document.querySelector(".export-progress")?.dataset.exportState),{},{timeout:80000});
     assert.equal(await view.getAttribute("data-export-state"),"completed",await view.innerText());
     assert.ok((await fs.stat(path.join(folder,name))).size>1024);
+    console.log("PASS",name,(await fs.stat(path.join(folder,name))).size,"bytes");
     await page.getByRole("button",{name:"关闭导出进度"}).click();
   }
 } catch (error) {

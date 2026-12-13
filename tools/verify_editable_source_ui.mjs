@@ -74,7 +74,7 @@ try {
     console.log("Loaded",name);
   }
   await page.locator(".face-tile").filter({hasText:"正面"}).click();
-  const rotation=page.getByRole("button",{name:"旋转 90",exact:true});
+  const rotation=page.getByRole("button",{name:"旋转 90°",exact:true});
   if(!await rotation.isVisible()) await page.getByRole("button",{name:/变换/}).click();
   await rotation.click();
   await page.getByRole("button",{name:"水平翻转",exact:true}).click();
@@ -119,6 +119,8 @@ try {
     await page.locator(".export-menu-list").getByRole("button",{name:/可编辑源文件/}).click();
     console.log("Requested",zip);
     assert.equal(await transfer,"completed");
+    await page.locator('.export-progress[data-export-state="completed"]').waitFor();
+    await page.getByRole("button",{name:"关闭导出进度"}).click();
     const target=path.join(root,name);
     await unpack(zip,target);
     return target;
@@ -160,9 +162,9 @@ try {
 
   // Exercise the app's native open dialog, restore the source registry, edit and export it a second time.
   await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},path.join(first,"project/project.json"));
-  await page.locator(".step-list button").filter({hasText:"项目"}).click();
-  await page.getByRole("button",{name:"导入项目 JSON"}).click();
-  await page.getByText(/已导入：|项目 JSON 已导入/).first().waitFor();
+  await page.getByLabel("项目名称",{exact:true}).fill("Still open in the original tab");
+  await page.getByRole("button",{name:"打开",exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('[aria-label="项目名称"]')?.value==="Editable source QA");
   await page.getByLabel("项目名称").fill("Editable project reopened and updated");
   const second=await exportZip("editable-reopened");
   const reopened=parseProjectDocument(await readJson(path.join(second,"project/project.json"))).project;
@@ -182,8 +184,7 @@ try {
   }
   const legacyFile=path.join(profile,"legacy-test.json");await fs.writeFile(legacyFile,JSON.stringify(legacy));
   await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},legacyFile);
-  await page.locator(".step-list button").filter({hasText:"项目"}).click();
-  await page.getByRole("button",{name:"导入项目 JSON"}).click();
+  await page.getByRole("button",{name:"打开",exact:true}).click();
   await page.waitForFunction(()=>[...document.querySelectorAll('input')].some(el=>el.value==="Legacy image-only project"));
   const legacyOutput=await exportZip("editable-legacy");
   const legacyManifest=await readJson(path.join(legacyOutput,"editable/sources.json"));

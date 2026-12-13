@@ -12,7 +12,7 @@ from pypdf import PdfReader
 from pypdf.generic import ContentStream
 
 
-def fixture(out, font):
+def fixture(out, font, chinese=False):
     from reportlab.lib.units import mm
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfbase import pdfmetrics
@@ -27,10 +27,10 @@ def fixture(out, font):
     pixels[:,:,2] = 220 - xx // 4
     page.drawImage(ImageReader(Image.fromarray(pixels)), 3*mm, 2*mm, 24*mm, 12*mm)
     page.setFont("SourceFont", 16)
-    page.drawString(2*mm, 21*mm, "NORTH  420")
+    page.drawString(2*mm, 21*mm, "云雾春茶  420" if chinese else "NORTH  420")
     page.setFillColorRGB(.05,.3,.75)
     page.setFont("SourceFont", 8)
-    page.drawString(30*mm, 6*mm, "COLOR 7")
+    page.drawString(30*mm, 6*mm, "明前采摘 7" if chinese else "COLOR 7")
     page.save()
 
 
@@ -93,7 +93,8 @@ if __name__ == "__main__":
     parser.add_argument("mode",choices=["fixture","verify"])
     parser.add_argument("output",type=Path)
     parser.add_argument("--font")
+    parser.add_argument("--chinese",action="store_true")
     args=parser.parse_args()
     args.output.mkdir(parents=True,exist_ok=True)
-    if args.mode=="fixture": fixture(args.output,args.font)
+    if args.mode=="fixture": fixture(args.output,args.font,args.chinese)
     else: verify(args.output)

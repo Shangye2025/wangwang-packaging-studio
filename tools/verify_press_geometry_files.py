@@ -1,11 +1,12 @@
 """Inspect actual output with Pillow/libtiff, pypdf, ezdxf and GEOS (shapely)."""
+import io
 import json
 import math
 import sys
 from pathlib import Path
 
 import ezdxf
-from PIL import Image
+from PIL import Image, ImageCms
 from pypdf import PdfReader
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
@@ -35,7 +36,19 @@ for directory in sorted(p for p in root.iterdir() if p.is_dir()):
             a=panel.exterior.interpolate(frac,normalized=True)
             assert sum(sample(a.x*0.3+inside.x*0.7,a.y*0.3+inside.y*0.7))==0
     outlines = [paper] if paper.geom_type=="Polygon" else paper.geoms
-    bleed_checks=white_checks=0
+    # verify_press_geometry_exports uses an aligned original with alternating
+    # 200 px stripes. Sample it at the output pixel center, including overprint
+    # past a cut. Extending only the last trim pixel would fail across stripes.
+    source = Image.new("RGB",(2,1))
+    source.putdata([(36,109,200),(246,128,57)])
+    inks=ImageCms.profileToProfile(source,ImageCms.createProfile("sRGB"),
+        ImageCms.ImageCmsProfile(io.BytesIO(image.info["icc_profile"])),renderingIntent=0,outputMode="CMYK")
+    def reference(mm):
+        x = x0 + (math.floor((mm-x0)*px/w)+0.5)*w/px
+        u = x*math.ceil(12*lay["sheetWidth"])/lay["sheetWidth"]
+        if min(u%200,200-u%200)<2: return None
+        return inks.getpixel((int(u//200)%2,0))
+    bleed_checks=white_checks=transitions=0
     for part in outlines:
         coords=list(part.exterior.coords)
         for a,b in zip(coords,coords[1:]):
@@ -47,14 +60,14 @@ for directory in sorted(p for p in root.iterdir() if p.is_dir()):
                 x,y=a[0]+dx*t,a[1]+dy*t
                 if not paper.contains(Point(x-nx*0.4,y-ny*0.4)): nx,ny=-nx,-ny
                 edge_color=sample(x-nx*0.35,y-ny*0.35)
-                # At colour transitions the exactly cut pixel can legitimately carry the
-                # other stripe. Demand a constant near-edge run before testing colour identity.
-                stable = all(sample(x-nx*depth+s*dx/length, y-ny*depth+s*dy/length)==edge_color
-                             for depth in [0.12,0.7] for s in [-0.4,0,0.4])
-                if stable and sum(edge_color):
+                if sum(edge_color):
                     tx,ty=x+nx*2.55,y+ny*2.55
                     if abs(paper.distance(Point(tx,ty))-2.55)<0.01:
-                        assert max(abs(k-v) for k,v in zip(edge_color,sample(tx,ty)))<=4,(directory.name,"bleed",x,y,edge_color,sample(tx,ty))
+                        expected=reference(tx)
+                        assert sum(sample(tx,ty))>120,(directory.name,"blank bleed",tx,ty)
+                        if expected:
+                            assert max(abs(k-v) for k,v in zip(expected,sample(tx,ty)))<=4,(directory.name,"bleed",tx,ty,expected,sample(tx,ty))
+                            if expected!=edge_color and reference(x-nx*.35)==edge_color: transitions+=1
                         bleed_checks+=1
                 tx,ty=x+nx*3.65,y+ny*3.65
                 if x0<tx<x0+w and y0<ty<y0+h and paper.distance(Point(tx,ty))>3.3:
@@ -89,9 +102,10 @@ for directory in sorted(p for p in root.iterdir() if p.is_dir()):
     assert abs(float(pdf.trimbox.width)*25.4/72-trim_w)<0.001
     assert not pdf.images and len(pdf.get_contents().get_data())>100
     summary.append(dict(template=directory.name,parts=len(outlines),pageMm=[w,h],dpi=dpi,
-                        edgeColorSamples=bleed_checks,wasteSamples=white_checks,gluePolygons=len(glue),
+                        edgeColorSamples=bleed_checks,realOverscanTransitions=transitions,wasteSamples=white_checks,gluePolygons=len(glue),
                         cutLines=len(cuts),foldLines=len(folds),dxfVersion=dxf.dxfversion,
                         vectorBleedMaxDeviationMm=round(deviation,4)))
+assert sum(row["realOverscanTransitions"] for row in summary)>0
 print(json.dumps(summary,ensure_ascii=False,indent=2))
 (root/"geometry-checks.json").write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding="utf-8")
 

@@ -74,6 +74,10 @@ try {
     const fail = page.locator(".desktop-message, .toast").filter({hasText:/失败|导出前需要修复/}).first()
       .waitFor({state:"visible",timeout:165000}).then(async () => {throw Error(await page.locator("body").innerText());});
     assert.equal(await Promise.race([transfer, fail]), "completed");
+    if (!baseline) {
+      await page.locator('[data-export-state="completed"]').waitFor();
+      await page.getByRole("button",{name:"关闭导出进度"}).click();
+    }
     console.log(file, (await fs.stat(path.join(output,file))).size);
   }
   for (const [id, length, width, height, thickness] of cases) {
@@ -122,7 +126,7 @@ try {
   }
   if (!baseline) {
     const results = [];
-    async function expectRefusal(project, message) {
+    async function expectNoDownload(project, message, warning=false) {
       await importFixture(project);
       let downloads = 0;
       const count = () => downloads++;
@@ -130,17 +134,22 @@ try {
       try {
         await page.getByRole("button",{name:"导出 ▾",exact:true}).click();
         await page.locator(".export-menu-list").getByRole("button",{name:/商业印刷交付包/}).click();
-        const notice = page.locator(".desktop-message").filter({hasText:message});
-        await notice.first().waitFor();
+        const review = warning && await confirmPressReview(page,{returnToEditor:true});
+        const state = warning ? "cancelled" : "failed";
+        const panel = page.locator('[data-export-state="'+state+'"]');
+        await panel.waitFor();
+        const text = review || await panel.innerText();
+        assert.match(text,message);
         assert.equal(downloads, 0);
-        results.push({fixture:project.name, message:await notice.first().innerText(), downloads});
+        results.push({fixture:project.name, message:text, state, downloads});
+        await page.getByRole("button",{name:"关闭导出进度"}).click();
       } finally { page.off("download", count); }
     }
     const project = {id:"preflight-test", name:"", dimensions:{length:100,width:80,height:40},dielineTemplate:"tuck-straight",
       renderSettings:{}, textures:{front:{url:texture, pixelWidth:9999, pixelHeight:9999,scale:4}}, craftLayers:{}};
-    await expectRefusal({...project,name:"Under 300 DPI"}, /有效分辨率/);
-    await expectRefusal({...project,name:"Misregistered sheet",textures:{},sheetArtworkUrl:texture,sheetArtworkSignature:"stale"}, /重新对齐/);
-    await expectRefusal({...project,name:"Unseparated finishing",textures:{},craftLayers:{front:{url:texture,kind:"mask"}}}, /工艺版另交/);
+    await expectNoDownload({...project,name:"Under 300 DPI"}, /有效分辨率/,true);
+    await expectNoDownload({...project,name:"Misregistered sheet",textures:{},sheetArtworkUrl:texture,sheetArtworkSignature:"stale"}, /重新对齐/);
+    await expectNoDownload({...project,name:"Unseparated finishing",textures:{},craftLayers:{front:{url:texture,kind:"mask"}}}, /工艺版另交/);
     await fs.writeFile(path.join(output,"preflight-refusals.json"),JSON.stringify(results,null,2));
   }
   assert.deepEqual(errors, []);

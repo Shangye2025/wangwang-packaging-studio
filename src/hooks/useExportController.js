@@ -168,11 +168,11 @@ export function useExportController({
 
   async function exportPressZip({ separateFinishing = false, outline = false } = {}) {
     if (!previewApi) throw new Error("3D 预览尚未就绪");
-    const { layout, opts, sourceDpi } = await productionJob();
     const finishFaces = Object.entries(craftLayers || {}).filter(([, layer]) => layer?.url);
     if (finishFaces.length && !separateFinishing) {
       throw new Error("此项目含烫印或光油。请在「导出 → 印厂交付」确认工艺版另交，再生成四色作业；工艺蒙版会保留在项目中。");
     }
+    const { layout, opts, sourceDpi } = await productionJob();
     setDesktopMessage("正在制作四色印刷稿与带裁切标记的上机稿…");
     monitor.step(10, "分色并写入四色图像");
     const plates = await renderPressOutput(layout, opts, "plates");
