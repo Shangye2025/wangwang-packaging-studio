@@ -10,6 +10,7 @@ export function useExportMonitor(desktopApi) {
   const [logMessage, setLogMessage] = useState("");
   const enabledNow = useRef(enabled);
   const active = useRef(null);
+  const controller = useRef(null);
   const lastWrite = useRef("");
   const lastPath = useRef("");
   useEffect(() => {
@@ -45,12 +46,16 @@ export function useExportMonitor(desktopApi) {
   }
   function begin(action) {
     if (active.current?.state === "running") return false;
+    controller.current = new AbortController();
     lastPath.current = "";
     active.current = {job: crypto.randomUUID(), action, percent: 0};
     update("running", 0, "检查导出条件");
     return true;
   }
-  function step(percent, stage) { update("running", percent, stage); }
+  function step(percent, stage) {
+    controller.current?.signal.throwIfAborted();
+    update("running", percent, stage);
+  }
   function fail(error) { update("failed", active.current.percent, active.current.stage, error); }
   function cancel(reason) { update("cancelled", active.current.percent, reason); }
   function finish() { update("completed", 100, lastPath.current ? "文件已写入磁盘" : "已提交下载"); }
@@ -75,5 +80,6 @@ export function useExportMonitor(desktopApi) {
       }
     } catch (e) { setLogMessage(e.message); }
   }
-  return {enabled, toggle, progress, logMessage, showLog, begin, step, fail, cancel, finish, save, lastPath, dismiss: () => setProgress(null)};
+  return {enabled, toggle, progress, logMessage, showLog, begin, step, fail, cancel, finish, save, lastPath,
+    signal: () => controller.current?.signal, interrupt: () => controller.current?.abort(), dismiss: () => setProgress(null)};
 }

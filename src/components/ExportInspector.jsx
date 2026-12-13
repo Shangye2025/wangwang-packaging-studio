@@ -58,6 +58,7 @@ export function ExportInspector({
 }) {
   const busy = Boolean(exportBusy);
   const [separateFinishing, setSeparateFinishing] = useState(false);
+  const [pdfKind, setPdfKind] = useState("clean");
   const colorCfg = useMemo(() => normalizeExportColorSettings(exportColor), [exportColor]);
   const isCmyk = colorCfg.mode === "cmyk";
   const activeProfile = getCmykProfile(colorCfg.cmykProfile);
@@ -75,7 +76,7 @@ export function ExportInspector({
 
   const pdfBtnLabel = exportBusy === "导出 1:1 印刷刀模 PDF"
     ? "生成中..."
-    : "导出 1:1 四色印刷净稿 PDF（无刀线）";
+    : ({clean:"导出 1:1 四色印刷净稿 PDF（无刀线）", proof:"导出 1:1 带刀线对位 PDF", die:"导出 1:1 纯矢量刀模 PDF"})[pdfKind];
 
   const png3dBtnLabel = exportBusy === "导出 PNG"
     ? "导出中..."
@@ -91,11 +92,15 @@ export function ExportInspector({
       </div>
 
       <div className="export-group">
-        <div className="export-group-head"><strong>导出诊断</strong></div>
-        <label><input type="checkbox" checked={monitor.enabled} onChange={event => monitor.toggle(event.target.checked)} />记录导出日志</label>
-        <p className="color-mode-note">在本机记录导出时间、阶段、进度及错误原因。</p>
-        <button type="button" onClick={monitor.showLog}>查看导出日志</button>
-        {monitor.logMessage && <small role="status">{monitor.logMessage}</small>}
+        <div className="export-group-head"><strong>单独导出 PDF</strong><span>1:1 毫米</span></div>
+        <SegmentedControl className="dim-mode-bar" label="PDF 输出内容" value={pdfKind}
+          options={[["clean","纯图案"],["proof","带刀线对位"],["die","独立刀模"]]} onChange={setPdfKind} />
+        <p className={pdfKind === "clean" ? "color-mode-note" : "hint-note warning-note"}>
+          {pdfKind === "clean" ? "四色印刷净稿仅保留图案和出血，不含刀线、尺寸或参考标记。" :
+            pdfKind === "proof" ? "仅供核对，请勿直接制版。青色实线为裁切，品红虚线为压痕。" :
+            "只含矢量路径。Cut 为青色实线，Crease 为品红虚线。"}
+        </p>
+        <button className="primary-action full" type="button" disabled={busy} onClick={() => onExportDielinePdf(pdfKind)}>{pdfBtnLabel}</button>
       </div>
       <div className="export-group">
         <div className="export-group-head"><strong>印厂交付</strong><span>ISO Coated v2 300%</span></div>
@@ -289,9 +294,7 @@ export function ExportInspector({
           <label><input type="checkbox" checked={dielineOptions.includeDimensions} onChange={() => toggleDieline("includeDimensions")} /><span>尺寸标注</span></label>
           <label><input type="checkbox" checked={dielineOptions.includeCraftOverlay} onChange={() => toggleDieline("includeCraftOverlay")} /><span>校样工艺示意</span></label>
         </div>
-        <button className="primary-action full" type="button" disabled={busy} onClick={onExportDielinePdf}>
-          {pdfBtnLabel}
-        </button>
+        <p className="color-mode-note">上方辅助选项仅用于校样和预览，不会改变四色净稿。</p>
         {isCmyk && (
           <button className="full cmyk-tiff-action" type="button" disabled={busy} onClick={onExportDielineTiff}>
             {exportBusy === "导出 2D 原生 CMYK TIFF" ? "分色编码中..." : "导出 2D 原生 CMYK 印刷图 TIFF（.tif）"}
@@ -378,6 +381,13 @@ export function ExportInspector({
         )}
       </div>
 
+      <div className="export-group">
+        <div className="export-group-head"><strong>导出诊断</strong></div>
+        <label><input type="checkbox" checked={monitor.enabled} onChange={event => monitor.toggle(event.target.checked)} />记录导出日志</label>
+        <p className="color-mode-note">在本机记录导出时间、阶段、进度及错误原因。</p>
+        <button type="button" onClick={monitor.showLog}>查看导出日志</button>
+        {monitor.logMessage && <small role="status">{monitor.logMessage}</small>}
+      </div>
       <InspectorSection id="export-check" title="导出检查与清单" summary={loadedCount === 6 ? "印刷面完整" : `缺少 ${6 - loadedCount} 面`} defaultOpen={false}>
         <div className="preflight-list">
           {preflight.errors.map((item) => <button className="preflight-item error" type="button" key={item.id} onClick={() => onNavigateToIssue(item.step)}><strong>必须修复</strong><span>{item.message}</span></button>)}
@@ -402,7 +412,7 @@ export function ExportInspector({
           <span>{exportReceipt.sizeLabel} · {exportReceipt.durationLabel}</span>
         </div>
       )}
-      <div className="status-note">蓝实线为割线（CUT），红虚线为折线（FOLD），绿线为出血线（BLEED）；CMYK 模式下 PDF 与 TIFF 输出原生四色分色数据，大货上机前请由印厂复核打样色卡与公差。</div>
+      <div className="status-note">对位 PDF 中青色实线为裁切（Cut），品红虚线为压痕（Crease）。印刷请使用不带刀线的净稿，并与印厂核对纸张与色样。</div>
       {desktopMessage && <p className="desktop-message">{desktopMessage}</p>}
     </section>
   );

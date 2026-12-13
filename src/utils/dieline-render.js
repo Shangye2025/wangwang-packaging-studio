@@ -415,9 +415,11 @@ function createPlateDocument(frame, bleed, slug = 0) {
 function drawCutAndCrease(doc, layout, frame) {
   const line = (x1, y1, x2, y2) => doc.line(x1-frame.x, y1-frame.y, x2-frame.x, y2-frame.y);
   doc.setLineWidth(0.18);
+  doc.internal.write("/Crease BMC");
   doc.setDrawColor("0", "1", "0", "0");
   doc.setLineDashPattern([2, 1.2], 0);
   for (const s of layout.foldLines) line(s.x1, s.y1, s.x2, s.y2);
+  doc.internal.write("EMC", "/Cut BMC");
   doc.setDrawColor("1", "0", "0", "0");
   doc.setLineDashPattern([], 0);
   for (const s of layout.cutLines) line(s.x1, s.y1, s.x2, s.y2);
@@ -429,6 +431,7 @@ function drawCutAndCrease(doc, layout, frame) {
       for (let i = 0; i < points.length; i++) line(...points[i], ...points[(i+1) % points.length]);
     }
   }
+  doc.internal.write("EMC");
 }
 
 const SLUG_MM = 10;

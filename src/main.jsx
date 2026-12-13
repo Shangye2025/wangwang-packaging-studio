@@ -1414,7 +1414,7 @@ function App({ workspace, initialTab }) {
             onExportOutlined={(options) => runExportAction(() => exportPressZip({...options, outline:true}), "导出转曲印刷版")}
             onExportAiPromptPack={() => runExportAction(exportAiPromptPack, "导出 AI 方案提示词")}
             onExportGlb={() => runExportAction(exportGlb, "导出 3D 模型 GLB")}
-            onExportDielinePdf={() => runExportAction(exportDielinePdf, "导出 1:1 印刷刀模 PDF")}
+            onExportDielinePdf={kind => runExportAction(() => exportDielinePdf(kind), "导出 1:1 印刷刀模 PDF")}
             onExportDielineTiff={() => runExportAction(exportDielineTiff, "导出 2D 原生 CMYK TIFF")}
             onExportDielineSvg={() => runExportAction(exportDielineSvg, "导出带图刀模 SVG")}
             onExportDielinePng={() => runExportAction(exportDielinePng, "导出带图刀模 PNG")}

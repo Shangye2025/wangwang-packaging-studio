@@ -24,7 +24,9 @@ export function getPressIccProfile() {
 
 async function loadEngine() {
   const [wasmBinary, iccProfile] = await Promise.all([readResource(wasmUrl), getPressIccProfile()]);
-  const cms = await instantiate({ wasmBinary });
+  // Blob workers have no relative base URL. Keep the wasm loader on the same
+  // bundled resource even when running inside a packaged file:// application.
+  const cms = await instantiate({ wasmBinary, locateFile: () => wasmUrl });
   const rgb = cms.cmsCreate_sRGBProfile();
   const cmyk = cms.cmsOpenProfileFromMem(iccProfile, iccProfile.length);
   if (!rgb || !cmyk) throw new Error("LittleCMS 无法打开生产 ICC");

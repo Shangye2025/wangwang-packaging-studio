@@ -42,6 +42,7 @@ export function loadHtmlImage(url) {
 }
 
 async function decodeArtwork(url) {
+  if (typeof ImageBitmap !== "undefined" && url instanceof ImageBitmap) return url;
   const image = await loadHtmlImage(url);
   if (!image) throw new Error("印刷图读取失败，请重新载入素材后再导出。");
   return image;
@@ -104,9 +105,10 @@ function paintSlot(ctx, { panel, region, rotate, size, layer, img, path }, fill)
   let h = turn ? size.width : size.height;
   const zoom = Number(layer.scale) || 1;
   if (layer.fit === "contain") {
-    const fit = Math.min(w / img.naturalWidth, h / img.naturalHeight);
-    w = img.naturalWidth * fit;
-    h = img.naturalHeight * fit;
+    const nativeWidth = img.naturalWidth || img.width, nativeHeight = img.naturalHeight || img.height;
+    const fit = Math.min(w / nativeWidth, h / nativeHeight);
+    w = nativeWidth * fit;
+    h = nativeHeight * fit;
   }
   ctx.drawImage(img, -w * zoom / 2, -h * zoom / 2, w * zoom, h * zoom);
   ctx.restore();
@@ -172,7 +174,7 @@ export function renderPressTile(sheet, frame, x, y, width, height, transparentWa
   const { layout, fill, glue, material, slots } = sheet;
   const pad = Math.ceil(layout.bleedMm * Math.max(frame.sx, frame.sy)) + 5;
   const left = x - pad, top = y - pad;
-  const canvas = document.createElement("canvas");
+  const canvas = typeof document === "undefined" ? new OffscreenCanvas(1, 1) : document.createElement("canvas");
   canvas.width = width + 2 * pad;
   canvas.height = height + 2 * pad;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });

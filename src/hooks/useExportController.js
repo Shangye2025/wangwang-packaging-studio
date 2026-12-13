@@ -3,14 +3,12 @@ import { serializeProject } from "../domain/project-document.js";
 import { pressMarginWarnings, recommendedBleedMm } from "../domain/press-margins.js";
 import { buildEditableSourceFiles } from "../utils/editable-source.js";
 import { assertPressArtworkResolution } from "../utils/press-preflight.js";
+import { assembleArchive, renderPressOutput } from "../utils/press-job.js";
 import { getPressDpi } from "../domain/press-resolution.js";
 import { buildDielineLayout, generateDielineDxf } from "../domain/dieline-engine.js";
 import {
-  generatePrintDielinePdf,
   generatePrintDielinePng,
   generatePrintDielineSvg,
-  generatePrintDielineTiff,
-  generatePressPlates,
 } from "../utils/dieline-render.js";
 import {
   dataUrlToCmykBytes,
@@ -26,7 +24,6 @@ import {
   createGlbPreviewHtml,
   dataUrlToBytes,
   faces,
-  makeZip,
   materializeLayerAssets,
   safeFileName,
   textToBytes,
@@ -124,7 +121,7 @@ export function useExportController({
     monitor.step(4, "核对原图分辨率与刀模");
     const layout = currentDielineLayout(true);
     const opts = { ...currentDielineRenderOpts(), includeArtwork: true, includeCraftOverlay: false,
-      onProgress: fraction => monitor.step(10 + 62 * fraction, "分色并写入四色图像") };
+      signal: monitor.signal(), onProgress: fraction => monitor.step(10 + 62 * fraction, "分色并写入四色图像") };
     const sourceDpi = await assertPressArtworkResolution(layout, opts);
     return { layout, opts, sourceDpi };
   }
@@ -141,7 +138,7 @@ export function useExportController({
       "JPG 和 PNG 中的文字是像素。历史项目仅能导出其实际保存的素材。整理完毕后，请再次生成制版交付件。",
     ].join("\r\n"))});
     monitor.step(83, "打包工程、分层版面和原件");
-    const zip = makeZip(files);
+    const zip = await assembleArchive(files, fraction => monitor.step(83 + 12 * fraction, "打包工程、分层版面和原件"), monitor.signal());
     const filename = safeFileName(projectName) + "-editable.zip";
     await monitor.save(zip, filename);
     setDesktopMessage("可编辑源文件已导出：" + filename);
@@ -157,9 +154,9 @@ export function useExportController({
     }
     setDesktopMessage("正在制作四色印刷稿与带裁切标记的上机稿…");
     monitor.step(10, "分色并写入四色图像");
-    const plates = await generatePressPlates(layout, opts);
+    const plates = await renderPressOutput(layout, opts, "plates");
     monitor.step(75, "生成矢量刀模");
-    const die = await generatePrintDielinePdf(layout, { ...opts, kind: "die" });
+    const die = await renderPressOutput(layout, opts, "die");
     const proof = plates.proofPdf;
     const glue = layout.panels.some(panel => panel.role === "glue") || Boolean(layout.glueAreas?.length);
     const film = ["亮膜", "哑光膜", "哑膜", "光膜"].includes(renderSettings.finish);
@@ -220,7 +217,7 @@ export function useExportController({
       ].join("\r\n"));
     }
     monitor.step(90, "整理制版文件并打包");
-    const zip = makeZip(files);
+    const zip = await assembleArchive(files, fraction => monitor.step(90 + 5 * fraction, "整理制版文件并打包"), monitor.signal());
     const filename = safeFileName(projectName) + (outline ? "-outlined.zip" : "-press.zip");
     await monitor.save(zip, filename);
     setDesktopMessage("商业印刷交付包已导出：" + filename);
@@ -283,7 +280,6 @@ export function useExportController({
       const filename = appendColorSuffix(captured.filename || `packaging-render-${view.id}.png`, suffix);
       await monitor.save(new Blob([bytes], { type: "image/png" }), filename, (index + 1) * 95 / viewPresets.length);
     }
-    previewApi.resetView?.();
     const modeNote = render3dColorCfg.mode === "cmyk" ? "CMYK 软打样预览·RGB" : "全 RGB";
     setDesktopMessage(`已导出 ${viewPresets.length} 张多视角 3D 参考图（${modeNote}）`);
     if (desktopApi) rememberDownloadsFolder();
@@ -325,7 +321,6 @@ export function useExportController({
         capture: { ...captureRaw, dataUrl: await processDataUrlForExportColor(captureRaw.dataUrl, render3dColorCfg) },
       });
     }
-    previewApi.resetView?.();
     setDesktopMessage("正在生成 3D 模型 GLB...");
     monitor.step(60, "生成 GLB 模型与纹理");
     const glb = await previewApi.captureGlb();
@@ -380,7 +375,7 @@ export function useExportController({
         files.push({ name: `assets/${directory}/${id}.${extension}`, bytes: dataUrlToBytes(url) });
       }
     }
-    const zip = makeZip(files);
+    const zip = await assembleArchive(files, fraction => monitor.step(90 + 5 * fraction, "打包客户交付文件"), monitor.signal());
     const filename = `${safeFileName(snapshot.name)}-delivery.zip`;
     await monitor.save(zip, filename);
     setDesktopMessage(`完整客户交付包（含 3D + 2D 带图刀模）已导出：${filename}`);
@@ -413,19 +408,21 @@ export function useExportController({
     return { filename, size: blob.size };
   }
 
-  async function exportDielinePdf() {
-    const {layout, opts} = await productionJob();
-    const blob = await generatePrintDielinePdf(layout, opts);
-    const filename = safeFileName(projectName) + "-artwork-cmyk.pdf";
+  async function exportDielinePdf(kind = "clean") {
+    const {layout, opts} = kind === "die"
+      ? {layout:currentDielineLayout(true), opts:{signal: monitor.signal()}}
+      : await productionJob();
+    const blob = await renderPressOutput(layout, opts, kind);
+    const filename = safeFileName(projectName) + ({clean:"-artwork-cmyk.pdf",proof:"-proof-overlay.pdf",die:"-die-cut-crease.pdf"})[kind];
     await monitor.save(blob, filename);
-    setDesktopMessage("已导出 1:1 四色净稿：" + filename);
+    setDesktopMessage("已导出 " + ({clean:"四色净稿",proof:"带刀线对位版",die:"矢量刀模"})[kind] + "：" + filename);
     if (desktopApi) rememberDownloadsFolder();
     return { filename, size: blob.size };
   }
 
   async function exportDielineTiff() {
     const {layout, opts} = await productionJob();
-    const blob = await generatePrintDielineTiff(layout, opts);
+    const blob = await renderPressOutput(layout, opts, "tiff");
     const filename = safeFileName(projectName) + "-artwork-cmyk.tif";
     await monitor.save(blob, filename);
     setDesktopMessage("已导出原生四色净稿 TIFF：" + filename);

@@ -208,6 +208,11 @@ try {
   assert.ok(clean.bytes.length>250000 && clean.bytes.subarray(0,5).toString()==="%PDF-");
   assert.ok(clean.file.includes(name));
   pass("Chinese PDF filename, confirmed disk write and actual print output");
+  await page.getByRole("radio",{name:"带刀线对位"}).click();
+  await exportFile(()=>button(/导出 1:1 带刀线对位 PDF/).click());
+  await page.getByRole("radio",{name:"独立刀模"}).click();
+  await exportFile(()=>button(/导出 1:1 纯矢量刀模 PDF/).click());
+  pass("registration proof and die-only PDF exported separately");
   await page.keyboard.press("Control+Shift+s");
   await field("新项目名称").fill("试印副本");
   await button("保存副本").click();

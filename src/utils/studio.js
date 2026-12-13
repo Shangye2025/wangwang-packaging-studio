@@ -227,12 +227,12 @@ function writeUint32(target, offset, value) {
   target[offset + 3] = (value >>> 24) & 0xff;
 }
 
-export function makeZip(files) {
+export function makeZip(files, onProgress) {
   if (files.length > 65535) throw new Error("文件数量超出 ZIP 上限，请拆分项目。");
   const localParts = [];
   const centralParts = [];
   let offset = 0;
-  files.forEach((file) => {
+  files.forEach((file, index) => {
     const nameBytes = textToBytes(file.name.replace(/\\/g, "/"));
     const data = file.bytes instanceof Uint8Array ? file.bytes : textToBytes(String(file.bytes || ""));
     const checksum = crc32(data);
@@ -248,6 +248,7 @@ export function makeZip(files) {
     writeUint32(central, 20, data.length); writeUint32(central, 24, data.length);
     writeUint16(central, 28, nameBytes.length); writeUint32(central, 42, offset);
     central.set(nameBytes, 46); centralParts.push(central); offset += local.length + data.length;
+    onProgress?.((index + 1) / files.length);
   });
   const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
   const end = new Uint8Array(22);
