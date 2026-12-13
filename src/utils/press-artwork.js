@@ -55,7 +55,9 @@ export async function preparePressSheet(layout, opts) {
   if (sheetUrl && signature && signature !== layoutSignature(layout)) {
     throw new Error("整版印刷图与当前刀模不匹配，请重新对齐或移除整版图后再导出。");
   }
-  const sheet = sheetUrl ? await decodeArtwork(sheetUrl) : null;
+  const original = opts.originalSheet;
+  const sheet = original?.keepSheet ? await decodeArtwork(original.url) : sheetUrl ? await decodeArtwork(sheetUrl) : null;
+  const decoded = original && {...original, url:sheet || await decodeArtwork(original.url)};
   const material = new Path2D();
   const glue = new Path2D();
   const panelPaths = new Map();
@@ -71,21 +73,56 @@ export async function preparePressSheet(layout, opts) {
   for (const [faceId, faceSlots] of Object.entries(getFaceSlots(layout))) {
     const layer = opts.textures?.[faceId];
     if (!layer?.url || !faceSlots.length) continue;
-    const img = await decodeArtwork(layer.url);
+    const source = layer.sourceKind === "sheet" && layer.sourceFileId === decoded?.id ? decoded : null;
+    const img = source?.url || await decodeArtwork(layer.url);
     const size = getFaceSizeMm(layout, faceId);
-    for (const slot of faceSlots) slots.push({ ...slot, size, layer, img, path: panelPaths.get(slot.panel.id) });
+    for (const slot of faceSlots) slots.push({ ...slot, size, layer, img, source, faceId, path: panelPaths.get(slot.panel.id) });
   }
   for (const slot of getLidSkirtSlots(layout)) {
+    if (original?.keepSheet) continue;
     const layer = opts.textures?.[slot.face]?.lidSkirt;
     if (!layer?.url) continue;
     slots.push({ ...slot, layer, img: await decodeArtwork(layer.url), path: panelPaths.get(slot.panel.id) });
   }
-  return { layout, fill, material, glue, sheet, aligned: Boolean(signature), slots };
+  return { layout, fill, material, glue, sheet, original:decoded, aligned: Boolean(signature), slots };
+}
+
+function drawOriginalSheet(ctx, source) {
+  const {x,y,w,h,rotation = 0,url} = source;
+  const turn = Math.abs(rotation % 180) === 90;
+  const width = turn ? h : w, height = turn ? w : h;
+  ctx.save();
+  ctx.translate(x + w/2, y + h/2);
+  ctx.rotate(rotation * Math.PI / 180);
+  ctx.drawImage(url, -width/2, -height/2, width, height);
+  ctx.restore();
+}
+
+// Undo the source panel's placement directly in the output tile. This also
+// handles a single top/bottom artwork assembled from two corrugated flaps.
+function paintOriginalFace(ctx, source, id, width, height) {
+  const portions = source.slots[id];
+  if (!portions?.length) throw new Error("找不到原稿所对应的刀模面，请重新对齐。");
+  for (const {panel, region, rotate} of portions) {
+    const quarter = Math.abs(rotate % 180) === 90;
+    const band = height * (region.v1 - region.v0);
+    const y = height * (region.v0 - 0.5);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-width/2, y, width, band);
+    ctx.clip();
+    ctx.translate(0,y + band/2);
+    ctx.scale(width / (quarter ? panel.height : panel.width), band / (quarter ? panel.width : panel.height));
+    ctx.rotate(-rotate * Math.PI / 180);
+    ctx.translate(-panel.x-panel.width/2, -panel.y-panel.height/2);
+    drawOriginalSheet(ctx, source);
+    ctx.restore();
+  }
 }
 
 // Place the original image directly in paper coordinates. Splitting a large sheet into
 // RIP-sized bands must never rasterize a face into a smaller intermediate texture.
-function paintSlot(ctx, { panel, region, rotate, size, layer, img, path }, fill) {
+function paintSlot(ctx, { panel, region, rotate, size, layer, img, path, source, faceId }, fill) {
   ctx.save();
   ctx.clip(path);
   ctx.fillStyle = fill;
@@ -105,12 +142,14 @@ function paintSlot(ctx, { panel, region, rotate, size, layer, img, path }, fill)
   let h = turn ? size.width : size.height;
   const zoom = Number(layer.scale) || 1;
   if (layer.fit === "contain") {
-    const nativeWidth = img.naturalWidth || img.width, nativeHeight = img.naturalHeight || img.height;
+    const nativeWidth = source ? layer.pixelWidth : img.naturalWidth || img.width;
+    const nativeHeight = source ? layer.pixelHeight : img.naturalHeight || img.height;
     const fit = Math.min(w / nativeWidth, h / nativeHeight);
     w = nativeWidth * fit;
     h = nativeHeight * fit;
   }
-  ctx.drawImage(img, -w * zoom / 2, -h * zoom / 2, w * zoom, h * zoom);
+  if (source) paintOriginalFace(ctx,source,faceId,w * zoom,h * zoom);
+  else ctx.drawImage(img, -w * zoom / 2, -h * zoom / 2, w * zoom, h * zoom);
   ctx.restore();
 }
 
@@ -185,7 +224,8 @@ export function renderPressTile(sheet, frame, x, y, width, height, transparentWa
   if (sheet.sheet) {
     ctx.save();
     ctx.clip(material);
-    if (sheet.aligned) ctx.drawImage(sheet.sheet, 0, 0, layout.sheetWidth, layout.sheetHeight);
+    if (sheet.original?.keepSheet) drawOriginalSheet(ctx, sheet.original);
+    else if (sheet.aligned) ctx.drawImage(sheet.sheet, 0, 0, layout.sheetWidth, layout.sheetHeight);
     else {
       const f = getPressFrame(layout);
       ctx.drawImage(sheet.sheet, f.x, f.y, f.width, f.height);

@@ -47,13 +47,15 @@ export async function renderPressOutput(layout, opts, kind = "clean") {
   try {
     const options = {boardFillColor, sheetArtworkSignature, pressDpi, exportColor, textures:{}};
     if (kind !== "die") {
+      if (opts.originalSheet) options.originalSheet = {...opts.originalSheet,url:await decode(opts.originalSheet.url)};
       for (const [face, layer] of Object.entries(opts.textures || {})) {
         if (!layer?.url) continue;
-        const item = {...layer, url:await decode(layer.url)};
-        if (layer.lidSkirt?.url) item.lidSkirt = {...layer.lidSkirt, url:await decode(layer.lidSkirt.url)};
+        const fromSheet = options.originalSheet && layer.sourceKind === "sheet";
+        const item = {...layer, url:fromSheet ? options.originalSheet.url : await decode(layer.url), lidSkirt:undefined};
+        if (!opts.originalSheet && layer.lidSkirt?.url) item.lidSkirt = {...layer.lidSkirt, url:await decode(layer.lidSkirt.url)};
         options.textures[face] = item;
       }
-      options.sheetArtworkUrl = await decode(opts.sheetArtworkUrl);
+      if (!opts.originalSheet) options.sheetArtworkUrl = await decode(opts.sheetArtworkUrl);
     }
     return await runWorker({layout,options,kind}, [...images.values()], onProgress, signal);
   } finally {

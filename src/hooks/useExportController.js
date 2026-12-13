@@ -4,6 +4,7 @@ import { pressMarginWarnings, recommendedBleedMm } from "../domain/press-margins
 import { buildEditableSourceFiles } from "../utils/editable-source.js";
 import { assertPressArtworkResolution } from "../utils/press-preflight.js";
 import { assembleArchive, renderPressOutput } from "../utils/press-job.js";
+import { prepareOriginals } from "../utils/production-sources.js";
 import { getPressDpi } from "../domain/press-resolution.js";
 import { buildDielineLayout, generateDielineDxf } from "../domain/dieline-engine.js";
 import {
@@ -118,10 +119,13 @@ export function useExportController({
     if (narrow && !window.confirm(narrow.message + "\n已与印厂确认按当前安全区制版？")) {
       throw new DOMException("已取消，可在「盒型 → 印刷参数」调整安全区。", "AbortError");
     }
-    monitor.step(4, "核对原图分辨率与刀模");
+    monitor.step(2, "回读并校验工程原件");
     const layout = currentDielineLayout(true);
     const opts = { ...currentDielineRenderOpts(), includeArtwork: true, includeCraftOverlay: false,
       signal: monitor.signal(), onProgress: fraction => monitor.step(10 + 62 * fraction, "分色并写入四色图像") };
+    Object.assign(opts, await prepareOriginals(createProjectSnapshot(),layout,opts,
+      value => monitor.step(2 + 5*value, "回读并校验工程原件")));
+    monitor.step(8, "核对原图分辨率与刀模");
     const sourceDpi = await assertPressArtworkResolution(layout, opts);
     return { layout, opts, sourceDpi };
   }
@@ -170,6 +174,7 @@ export function useExportController({
     if (!hero?.dataUrl) throw new Error("3D 参考图生成失败");
     const job = { project: projectName, template: layout.templateId, dimensionsMm: layout.dimensions,
       boardThicknessMm: layout.boardThickness, bleedMm: layout.bleedMm, sourceDpi,
+      originalsVerified:opts.originalCount, legacyFaces:opts.legacy,
       outputCondition: "ISO Coated v2 300% (FOGRA39)", rasterDpiMinimum: opts.pressDpi, maxTac: Math.min(300, colorCfg.tacLimit),
       raster: plates.raster, safeMm: layout.safeMm, finishingNotes,
       separateFinishing: finishFaces.length ? {type: renderSettings.craftType, faces: finishFaces.map(([id]) => id)} : null };

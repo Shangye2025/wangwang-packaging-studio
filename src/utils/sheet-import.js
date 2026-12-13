@@ -115,7 +115,24 @@ async function embeddedImageDpi(page, ops) {
   return minimum;
 }
 
-async function rasterizePdf(file, pressDpi) {
+async function readTextBoxes(page, viewport, pdfjs) {
+  const {items, styles} = await page.getTextContent();
+  const boxes = [];
+  for (const item of items) {
+    if (!item.str?.trim() || !item.transform) continue;
+    const [a,b,c,d,x,y] = pdfjs.Util.transform(viewport.transform, item.transform);
+    const font = styles[item.fontName] || {};
+    const length = Math.hypot(a,b);
+    if (!length) continue;
+    const width = item.width * viewport.scale / length;
+    const point = (u,v) => [(x + u*a + v*c)/viewport.width,(y + u*b + v*d)/viewport.height];
+    const top = font.ascent || 0.85, bottom = font.descent || -0.2;
+    boxes.push([point(0,top),point(width,top),point(width,bottom),point(0,bottom)]);
+  }
+  return boxes;
+}
+
+async function rasterizePdf(file, pressDpi, requestedDpi = 0) {
   // Electron loads the app from file://, where pdf.js's module Worker silently never starts.
   // Importing the worker module on the main thread registers `globalThis.pdfjsWorker`, which makes
   // pdf.js use its in-process ("fake") worker reliably — no network/worker permissions needed.
@@ -133,7 +150,8 @@ async function rasterizePdf(file, pressDpi) {
       const w = Math.ceil(base.width * dpi / 72), h = Math.ceil(base.height * dpi / 72);
       return Math.max(w, h) <= sheetEdgeLimit(pressDpi) && w * h <= MAX_SOURCE_AREA;
     };
-    const renderDpi = pressDpi === 200 && !fits(305) ? (fits(205) ? 205 : 200) : 305;
+    const fallback = pressDpi === 200 && !fits(305) ? (fits(205) ? 205 : 200) : 305;
+    const renderDpi = requestedDpi > fallback && fits(requestedDpi) ? requestedDpi : fallback;
     const scale = renderDpi / 72;
     const viewport = page.getViewport({ scale });
     assertSheetCapacity(Math.ceil(viewport.width), Math.ceil(viewport.height), pressDpi);
@@ -143,12 +161,14 @@ async function rasterizePdf(file, pressDpi) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvas, canvasContext: ctx, viewport, background: "#ffffff" }).promise;
     const imageDpi = await embeddedImageDpi(page, pdfjs.OPS);
+    const textBoxes = await readTextBoxes(page, base, pdfjs).catch(() => null);
     return {
       source: canvas,
       width: canvas.width,
       height: canvas.height,
       kind: "PDF",
       pageCount: doc.numPages,
+      textBoxes,
       physicalWidthMm: (base.width * 25.4) / 72,
       physicalHeightMm: (base.height * 25.4) / 72,
       dpi: Math.min(scale * 72, imageDpi),
@@ -192,14 +212,21 @@ export async function decodeSheetFile(file, pressDpi = 300) {
   return { ...result, name: file.name, previewUrl };
 }
 
-export async function decodeFaceFile(file, pressDpi = 300) {
+export async function decodeFaceFile(file, pressDpi = 300, requestedDpi = 0) {
   if (!isPdfFile(file, new Uint8Array(await file.slice(0, 4).arrayBuffer()))) return decodeImageFile(file);
-  const page = await rasterizePdf(file, pressDpi);
-  const url = page.source.toDataURL("image/png");
+  const page = await rasterizePdf(file, pressDpi, requestedDpi);
+  const blob = await new Promise(resolve => page.source.toBlob(resolve, "image/png"));
   page.source.width = page.source.height = 1;
+  if (!blob) throw new Error("PDF 原稿解码失败，请缩小单页尺寸或分面导入。");
+  const url = await new Promise((resolve,reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error);
+    reader.onload = () => resolve(reader.result);
+    reader.readAsDataURL(blob);
+  });
   return { url, pixelWidth: page.width, pixelHeight: page.height, convertedFrom: "PDF 第 1 页",
     sourcePixelWidth: page.physicalWidthMm * page.dpi / 25.4, sourcePixelHeight: page.physicalHeightMm * page.dpi / 25.4,
-    originalPdfWidthMm: page.physicalWidthMm, originalPdfHeightMm: page.physicalHeightMm, sourcePage: 1 };
+    originalPdfWidthMm: page.physicalWidthMm, originalPdfHeightMm: page.physicalHeightMm, sourcePage: 1, textBoxes:page.textBoxes };
 }
 
 /** Returns a new decoded sheet rotated clockwise by 90°. */

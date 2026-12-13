@@ -13,6 +13,7 @@ const name = "春茶 礼盒 & (打样) #01";
 const errors = [], dialogs = [];
 let exe = electronExe, data = profile, app, page;
 const report = { name, checks: [], errors, dialogs };
+let passed = false;
 function pass(label) {
   report.checks.push(label);
   console.log("PASS", label);
@@ -237,6 +238,7 @@ try {
   assert.deepEqual(savedNames.sort(),[name,"试印副本"].sort());
   pass("save as creates a separate named project");
   assert.deepEqual(errors,[]);
+  passed = true;
 } catch(error) {
   if (page && !page.isClosed()) {
     await screenshot("failure").catch(()=>{});
@@ -246,5 +248,8 @@ try {
 } finally {
   await fs.writeFile(path.join(out,"flow.json"),JSON.stringify(report,null,2));
   await shutdown();
+  if (passed && path.dirname(scratch) === os.tmpdir() && /^ww-flow-[\w-]+$/.test(path.basename(scratch))) {
+    await fs.rm(scratch,{recursive:true,force:true,maxRetries:5});
+  }
 }
 function sliderForCurrentPage() {return page.locator(".stage-open-slider").inputValue();}

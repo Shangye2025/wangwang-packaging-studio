@@ -38,13 +38,32 @@ function placedDpi(layer, pixels, face, slot) {
     (quarter ? xDensity : yDensity) * face.height * (slot.region.v1 - slot.region.v0) / panelH);
 }
 
-export async function assertPressArtworkResolution(layout, { textures, sheetArtworkUrl, sheetArtworkSignature, pressDpi }) {
+// A sliced preview can be smaller than the pixels available at the original
+// die position. Recover source pixel counts before applying the new transform.
+function sheetFacePixels(sheet, id, layer) {
+  const slots = sheet.slots[id];
+  if (!slots?.length) throw new Error(faceNames[id] + "在原始刀模中不存在，请重新对齐。");
+  const dimensions = slots.map(({panel, rotate, region}) => {
+    const turned = Math.abs(rotate % 180) === 90;
+    const w = turned ? panel.height : panel.width;
+    const h = (turned ? panel.width : panel.height) / (region.v1 - region.v0);
+    return {w, h};
+  });
+  const sourceW = Math.min(...dimensions.map(d=>d.w)) * sheet.dpi / 25.4;
+  const sourceH = Math.min(...dimensions.map(d=>d.h)) * sheet.dpi / 25.4;
+  return { w: layer.pixelWidth || sourceW, h: layer.pixelHeight || sourceH, sourceW, sourceH };
+}
+
+export async function assertPressArtworkResolution(layout, { textures, sheetArtworkUrl, sheetArtworkSignature, pressDpi, originalSheet }) {
   const minimumDpi = getPressDpi(layout.templateId, pressDpi);
   if (sheetArtworkUrl && sheetArtworkSignature && sheetArtworkSignature !== layoutSignature(layout)) {
     throw new Error("整版印刷稿与当前刀模不匹配。请用当前尺寸重新对齐整版图，或清除整版图后使用六面贴图。");
   }
   const results = {};
-  if (sheetArtworkUrl) {
+  if (originalSheet?.keepSheet) {
+    checkDpi(originalSheet.dpi, "整版印刷稿", minimumDpi);
+    results.sheet = Math.floor(originalSheet.dpi + 1e-7);
+  } else if (sheetArtworkUrl) {
     const px = await readPixels({url:sheetArtworkUrl}, "整版印刷稿");
     const aligned = Boolean(sheetArtworkSignature);
     const width = aligned ? layout.sheetWidth : layout.contentWidth + 2 * layout.bleedMm;
@@ -57,15 +76,16 @@ export async function assertPressArtworkResolution(layout, { textures, sheetArtw
   for (const [id, slots] of Object.entries(getFaceSlots(layout))) {
     const layer = textures[id];
     if (!layer?.url || !slots.length) continue;
-    const px = await readPixels(layer, faceNames[id]);
+    const px = originalSheet && layer.sourceKind === "sheet"
+      ? sheetFacePixels(originalSheet, id, layer) : await readPixels(layer, faceNames[id]);
     const face = getFaceSizeMm(layout, id);
     const dpi = Math.min(...slots.map(slot => placedDpi(layer, px, face, slot)));
     checkDpi(dpi, faceNames[id], minimumDpi);
-    results[id] = Math.floor(dpi);
+    results[id] = Math.floor(dpi + 1e-7);
   }
   for (const {face, size} of getLidSkirtSlots(layout)) {
     const skirt = textures[face]?.lidSkirt;
-    if (!skirt?.url) continue;
+    if (!skirt?.url || originalSheet?.keepSheet) continue;
     const px = await readPixels(skirt, "盖裙");
     const dpi = Math.min(25.4 * px.sourceW / size.width, 25.4 * px.sourceH / size.height,
       Number(textures[face].sheetSourceDpi) || Infinity);
