@@ -856,7 +856,7 @@ export function BoxPreview({
     });
     modelReadyRef.current = ready;
     ready.catch((error) => console.warn("贴图加载失败", error));
-  }, [boxType, dielineTemplate, boardThickness, dimensions, textures, craftLayers, settings.boardFillColor, settings.paper, settings.finish, settings.craftType, settings.craftIntensity, settings.showGuides, settings.bleedMm, settings.safeMm]);
+  }, [boxType, dielineTemplate, boardThickness, dimensions, textures, craftLayers, settings.boardFillColor, settings.paper, settings.finish, settings.craftType, settings.craftIntensity, settings.showGuides, settings.bleedMm, settings.safeMm,settings.tuckMm]);
 
   useEffect(()=>{
     selectModelFace(activeModelRef.current,selectedFaceId);

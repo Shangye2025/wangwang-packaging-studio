@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createProjectDocument, createRecoveryRecord, parseProjectDocument } from "../domain/project-document.js";
+import {dimensionsMm,normalizedPrintSettings,boundedMm} from "../domain/physical-limits.js";
 import { DEFAULT_EXPORT_COLOR, normalizeExportColorSettings } from "../utils/color-profile.js";
 import {
   faces,
@@ -328,13 +329,18 @@ export function useProjectController({
   function hydrateProject(project) {
     applyProjectStructure(project);
     setProjectName(typeof project.name === "string" && project.name.trim() ? project.name : "未命名包装");
-    setDimensions(Object.fromEntries(["length", "width", "height"].map((key) => [key, Number(project.dimensions[key])])));
+    const dims=dimensionsMm(project.dimensions);
+    if (Object.keys(dims).some(key=>dims[key]!==Number(project.dimensions[key]))) pushToast("原项目尺寸超出有效范围，已按 20 至 1200 mm 修正，请核对尺寸。","busy");
+    setDimensions(dims);
     setTextures(normalizeTextures(project.textures));
     setCraftLayers(normalizeCraftLayers(project.craftLayers));
     setRenderSettings({ ...defaultRenderSettings, ...project.renderSettings });
-    setPrintSettings({ ...defaultPrintSettings, ...project.printSettings });
+    const print=normalizedPrintSettings(project.printSettings);
+    if (project.printSettings?.bleedMm!=null && Number(project.printSettings.bleedMm)!==print.bleedMm) pushToast("已将出血修正为 "+print.bleedMm+" mm，请核对出血范围。","busy");
+    setPrintSettings(print);
     setExportSize(project.exportSize || "current");
-    setCustomExportSize(project.customExportSize || { width: 2400, height: 1800 });
+    setCustomExportSize({width:Math.round(boundedMm(project.customExportSize?.width,320,8000,2400)),
+      height:Math.round(boundedMm(project.customExportSize?.height,320,8000,1800))});
     setExportBackground(project.exportBackground || "studio");
     setExportColor(normalizeExportColorSettings(project.exportColor));
     setAiPrompt(project.aiMetadata?.prompt || "");

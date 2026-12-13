@@ -1,4 +1,8 @@
 .dieline-2d-sheet {position:relative}
+.inspector-card .tuck-row .stepper {display:flex;gap:6px;align-items:center}
+.inspector-card .tuck-row .stepper button.tuck-auto {width:46px;font-size:12px;}
+.inspector-card .tuck-row .stepper button.tuck-auto[aria-pressed="true"] {color:var(--th-success);opacity:1}
+.inspector-card .tuck-row .stepper input {width:58px}
 .preview-boot.webgl-fallback {display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;max-width:420px;margin:auto;text-align:center;line-height:1.6;padding:12px;color:var(--th-text)}
 .preview-boot.webgl-fallback button {color:var(--th-text);background:var(--th-btn-bg);border:1px solid var(--th-border);padding:6px 15px;border-radius:8px}
 .webgl-interrupted[hidden] {display:none!important}

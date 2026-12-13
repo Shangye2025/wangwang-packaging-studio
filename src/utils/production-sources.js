@@ -21,7 +21,8 @@ function sourceLayout(layout, source) {
   // Rebuild the original cutting coordinates instead of sampling a resized face.
   const [templateId,length,width,height,thickness,flaps,bleed] = String(source.layoutSignature).split("|");
   const original = buildDielineLayout({templateId, dimensions:{length:+length,width:+width,height:+height},
-    boardThickness:+thickness,includeFlaps:flaps === "1",bleedMm:+bleed});
+    boardThickness:+thickness,includeFlaps:flaps === "1",bleedMm:+bleed,
+    tuckMm:String(source.layoutSignature).split("|").find(part=>part.startsWith("tuck="))?.slice(5)});
   if (layoutSignature(original) !== source.layoutSignature) throw new Error("无法复原整版原图的切分位置，请按当前刀模重新对齐。");
   return original;
 }

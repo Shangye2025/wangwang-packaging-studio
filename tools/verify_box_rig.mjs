@@ -6,6 +6,8 @@ import { buildArticulatedPackageModel, STRUCTURE_OPEN_META, CONTACT_SHADOW_Y, ST
 const fixtures = [
   [484, 354, 99, 1.5], [220, 65, 320, 0.4], [75, 75, 75, 3],
   [1200, 20, 20, 8], [20, 1200, 20, 8], [20, 20, 1200, 8], [750, 650, 20, 0.2],
+  [90,64,54,.55,18.5],[160,110,65,.4,3],[180,120,65,3,36],
+  [20,20,20,1.6,36],[25,62,35,1.5,3],[320,210,85,5,18],
 ];
 const EPS = 1e-6;
 const material = new THREE.MeshBasicMaterial();
@@ -92,11 +94,11 @@ function movingPanel(model, template) {
 
 let poses = 0;
 for (const template of objects) {
-  for (const [length, width, height, boardThickness] of fixtures) {
+  for (const [length, width, height, boardThickness,tuckMm] of fixtures) {
     const guides = new THREE.Group();
     const model = buildArticulatedPackageModel({
       templateId: template, dimensions: { length, width, height }, boardThickness,
-      settings: { showGuides: true }, makeImageMaterial: () => material, textures: textureFaces,
+      settings: { showGuides:true, tuckMm,paper:boardThickness>=1.5?"瓦楞纸":"白卡纸 / SBS" }, makeImageMaterial: () => material, textures: textureFaces,
       craftLayers: craftFaces, makeCraftMaterial: () => material,
       createDielineGuides: () => guides,
     });
@@ -116,6 +118,11 @@ for (const template of objects) {
     model.userData.applyOpenAmount(0);
     model.updateMatrixWorld(true);
     assert.ok(closed.equals(panel.matrixWorld), `${template}: closed pose did not return`);
+    for(const invalid of [NaN,Infinity,-1,undefined]) {
+      model.userData.applyOpenAmount(invalid);
+      model.updateMatrixWorld(true);
+      assert.ok(closed.equals(panel.matrixWorld),template+" invalid opening value");
+    }
     assert.ok(model.getObjectByName("face-bottom-craft"));
     if (template === "paper-bag") {
       const geo = model.getObjectByName("face-bottom").geometry;

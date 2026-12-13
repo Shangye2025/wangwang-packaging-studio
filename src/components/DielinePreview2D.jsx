@@ -85,9 +85,10 @@ export function DielinePreview2D({
         boardThickness,
         bleedMm: printSettings?.bleedMm ?? 3,
         safeMm: printSettings?.safeMm ?? 5,
+        tuckMm: printSettings?.tuckMm,
         includeFlaps: dielineOptions.includeFlaps,
       }),
-    [boxType, dielineTemplate, dimensions, dimMode, boardThickness, printSettings?.bleedMm, printSettings?.safeMm, dielineOptions.includeFlaps],
+    [boxType, dielineTemplate, dimensions, dimMode, boardThickness, printSettings?.bleedMm, printSettings?.safeMm, printSettings?.tuckMm, dielineOptions.includeFlaps],
   );
 
   const softProofActive = Boolean(exportColor?.mode === "cmyk" && exportColor?.softProofPreview);

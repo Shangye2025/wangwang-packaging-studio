@@ -1,6 +1,7 @@
 import ClipperLib from "clipper-lib";
 import { DxfWriter, Units, point3d } from "@tarikjabiri/dxf";
-import { mailerEarWidth, mailerRimDepth, tuckDepth, tuckProfile } from "./tuck-profile.js";
+import { mailerEarWidth, mailerRimDepth, tuckDepth, tuckProfile, tuckTemplates } from "./tuck-profile.js";
+import { boundedMm, dimensionsMm } from "./physical-limits.js";
 
 /**
  * Production-grade 2D dieline layout engine for 8 Chinese packaging industry templates:
@@ -116,10 +117,8 @@ export function computeDimensionTriple({
   boardThickness = 1.5,
   templateId = "tuck-straight",
 } = {}) {
-  const t = Math.max(0.1, Number(boardThickness) || 1.5);
-  const inL = Math.max(20, Number(dimensions.length) || 300);
-  const inW = Math.max(20, Number(dimensions.width) || 200);
-  const inH = Math.max(20, Number(dimensions.height) || 100);
+  const t = boundedMm(boardThickness,.2,8,1.5);
+  const {length:inL,width:inW,height:inH}=dimensionsMm(dimensions,dimMode==="mfg");
 
   // Wall-layer multipliers by template family (e.g., mailer has double-wall sides -> thicker L delta)
   const isMailer = templateId === "mailer-0427";
@@ -406,18 +405,19 @@ export function buildDielineLayout({
   boardThickness,
   bleedMm = 3,
   safeMm = 5,
+  tuckMm = null,
   includeFlaps = true,
 } = {}) {
   const resolvedTemplateId = templateId || defaultTemplateForBoxType(boxType);
   const template = getDielineTemplate(resolvedTemplateId);
-  const t = Math.max(0.1, Number(boardThickness ?? template.defaultThickness) || 1.5);
+  const t = boundedMm(boardThickness,.2,8,template.defaultThickness);
   const triple = computeDimensionTriple({ dimensions, dimMode, boardThickness: t, templateId: template.id });
 
   const L = triple.mfg.length;
   const W = triple.mfg.width;
   const H = triple.mfg.height;
-  const bleed = Math.max(0, Number(bleedMm) || 0);
-  const safe = Math.max(0, Number(safeMm) || 0);
+  const bleed = boundedMm(bleedMm,0,20,3);
+  const safe = boundedMm(safeMm,0,30,5);
 
   const panels = [];
   const extraFoldLines = [];
@@ -427,7 +427,7 @@ export function buildDielineLayout({
   const dimensionLines = [];
 
   const glueW = clamp(Math.round(Math.min(W * 0.45, 22)), 12, 24);
-  const tuckH = tuckDepth(W, H, false, t);
+  const tuckH = tuckDepth(W, H, false, t,tuckMm);
   const dustH = clamp(Math.round(Math.min(L * 0.35, W * 0.72, 46)), 14, 52);
 
   function insertionPanel(id, label, coverX, hingeY, depth, direction, profile = tuckProfile(L, depth, t)) {
@@ -448,7 +448,7 @@ export function buildDielineLayout({
     //   [Bottom (L x W)] with Left & Right Double-Wall Side Panels (outer H + roll thickness + inner H + lock tabs) + lock slots
     //   [Front Wall (L x H) + Left/Right Front Dust Tabs]
     //   [Front Roll-In Rim (L x H*0.48)]
-    const lidTuckH = tuckDepth(W, H, true, t);
+    const lidTuckH = tuckDepth(W, H, true, t,tuckMm);
     const wingW = clamp(Math.round(H * 0.68), 16, Math.max(20, H));
     const doubleRollW = roundMm(Math.max(3, t * 2.4));
     const innerSideW = roundMm(Math.max(16, H - t * 1.2));
@@ -865,6 +865,7 @@ export function buildDielineLayout({
     dimensions: triple.mfg,
     dimensionTriple: triple,
     boardThickness: t,
+    tuckMm:includeFlaps && tuckTemplates.includes(template.id)?tuckDepth(W,H,template.id==="mailer-0427",t,tuckMm):null,
     bleedMm: bleed,
     safeMm: safe,
     includeFlaps,
@@ -931,8 +932,11 @@ export function getLidSkirtSlots(layout) {
 /** Stable signature of everything that affects sheet coordinates (used to validate aligned sheets). */
 export function layoutSignature(layout) {
   const d = layout.dimensions;
-  const signature = [layout.templateId, d.length, d.width, d.height, layout.boardThickness, layout.includeFlaps ? 1 : 0, layout.bleedMm].join("|");
+  let signature = [layout.templateId, d.length, d.width, d.height, layout.boardThickness, layout.includeFlaps ? 1 : 0, layout.bleedMm].join("|");
   const mailer = layout.templateId === "mailer-0427";
+  if (layout.tuckMm!=null && layout.tuckMm!==tuckDepth(d.width,d.height,mailer,layout.boardThickness)) {
+    signature+="|tuck="+layout.tuckMm;
+  }
   const tuckCarton = ["tuck-straight", "tuck-reverse", "auto-lock-bottom", "hang-tab"].includes(layout.templateId);
   if (layout.includeFlaps && (mailer || tuckCarton)
       && tuckDepth(d.width, d.height, mailer, layout.boardThickness) < tuckDepth(d.width, d.height, mailer)) {

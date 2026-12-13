@@ -30,6 +30,8 @@ for job in report["exports"]:
     page = reader.pages[0]
     mm = 25.4/72
     media = [float(page.mediabox.width)*mm, float(page.mediabox.height)*mm]
+    if report["project"].get("tuck")==18.5:
+        assert np.allclose(media,[336,225],atol=.01),media
     margins = [float(page.trimbox[i]-page.bleedbox[i]) * (1 if i < 2 else -1)*mm for i in range(4)]
     assert all(abs(v-3) < .01 for v in margins), margins
     operators = page.get_contents().operations

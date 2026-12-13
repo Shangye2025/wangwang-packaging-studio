@@ -124,6 +124,13 @@ try {
   await field("包装盒型模板").click();
   await page.getByRole("option",{name:/反插盒/}).click();
   for (const [k,v] of [["长度",90],["宽度",64],["高度",54],["纸板厚度毫米",0.55]]) await setNumber(k,v);
+  await setNumber("插舌长度毫米",999);
+  assert.equal(await field("插舌长度毫米").inputValue(),"24");
+  await setNumber("插舌长度毫米",18.5);
+  await page.keyboard.press("Control+z");
+  assert.equal(await field("插舌长度毫米").inputValue(),"24");
+  await page.keyboard.press("Control+y");
+  assert.equal(await field("插舌长度毫米").inputValue(),"18.5");
   await field("膜面").click();
   await page.getByRole("option",{name:"亮膜",exact:true}).click();
   await page.keyboard.press("Control+z");
@@ -165,9 +172,21 @@ try {
   const placement=page.locator(".placement-preview");
   await placement.scrollIntoViewIfNeeded();
   await pause();
+  await placement.hover({trial:true});
+  await page.evaluate(()=>{
+    window.dragEvents=[];
+    for(const type of ["pointerdown","pointermove","pointerup","pointercancel","lostpointercapture"]) {
+      document.addEventListener(type,e=>{
+        window.dragEvents.push([type,e.clientX,e.clientY,e.pointerId,e.target?.className?.baseVal||String(e.target?.className||"").slice(0,45)]);
+        if(window.dragEvents.length>12) window.dragEvents.shift();
+      },true);
+    }
+  });
   const rect=await placement.boundingBox(), x=rect.x+rect.width/2, y=rect.y+rect.height/2;
   await page.mouse.move(x,y);await page.mouse.down();
+  const centered=await placement.locator("image").getAttribute("transform");
   await page.mouse.move(x+rect.width*.19,y-rect.height*.12);
+  await page.waitForFunction(value=>document.querySelector(".placement-preview image")?.getAttribute("transform")!==value,centered,{timeout:4000});
   await page.mouse.move(x+1,y+1);
   await page.locator(".snap-horizontal").waitFor();
   await page.locator(".snap-vertical").waitFor();
@@ -211,7 +230,7 @@ try {
     const [entry]=(await lib.list()).data;
     const p=(await lib.read(entry.id)).data.project;
     return {id:p.id,name:p.name,texture:p.textures.front, count:Object.keys(p.sourceFiles).length,amount:p.boxOpenAmount,
-      material:p.renderSettings.finish,lighting:p.renderSettings.lighting,dimensions:p.dimensions,board:p.boardThickness,template:p.dielineTemplate,camera:p.cameraState};
+      material:p.renderSettings.finish,lighting:p.renderSettings.lighting,dimensions:p.dimensions,board:p.boardThickness,tuck:p.printSettings.tuckMm,template:p.dielineTemplate,camera:p.cameraState};
   });
   const {texture,...info}=saved;
   report.project=info;
@@ -220,6 +239,7 @@ try {
   assert.equal(saved.material,"亮膜");
   assert.equal(saved.lighting,"daylight");
   assert.equal(saved.amount,0.43);assert.equal(saved.board,.55);
+  assert.equal(saved.tuck,18.5);
   assert.equal(saved.count,1);
   assert.equal(saved.camera.view,"iso");
   assert.equal(saved.camera.direction.length,3);
@@ -235,6 +255,7 @@ try {
   await page.locator(".workflow-summary").filter({hasText:"已载入 6/6"}).waitFor();
   assert.equal(await field("项目名称").inputValue(),name);
   assert.equal(await sliderForCurrentPage(),"43");
+  assert.equal(await field("插舌长度毫米").inputValue(),"18.5");
   assert.equal(await button("等轴测").getAttribute("aria-pressed"),"true");
   await pause(1100);
   await screenshot("reopen");
@@ -287,6 +308,8 @@ try {
 } catch(error) {
   if (page && !page.isClosed()) {
     await screenshot("failure").catch(()=>{});
+    report.events=await page.evaluate(()=>window.dragEvents).catch(()=>[]);
+    if(report.events) console.error(report.events);
     console.error((await page.locator("body").innerText()).slice(-550));
   }
   throw error;

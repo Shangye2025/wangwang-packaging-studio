@@ -84,6 +84,7 @@ export function useExportController({
       boardThickness,
       bleedMm: production ? Math.max(3, printSettings?.bleedMm ?? 3) : printSettings?.bleedMm ?? 3,
       safeMm: printSettings?.safeMm ?? 5,
+      tuckMm:printSettings?.tuckMm,
       includeFlaps: production || (dielineOptions?.includeFlaps ?? true),
     });
   }
@@ -189,7 +190,7 @@ export function useExportController({
     const hero = await previewApi.capturePng({ ...pngExportOptions, view: "hero", background: "studio", download: false });
     if (!hero?.dataUrl) throw new Error("3D 参考图生成失败");
     const job = { project: projectName, template: layout.templateId, dimensionsMm: layout.dimensions,
-      boardThicknessMm: layout.boardThickness, bleedMm: layout.bleedMm, sourceDpi,
+      boardThicknessMm: layout.boardThickness, bleedMm: layout.bleedMm, tuckMm:layout.tuckMm, sourceDpi,
       originalsVerified:opts.originalCount, legacyFaces:opts.legacy, acceptedWarnings:opts.warnings,
       outputCondition: "ISO Coated v2 300% (FOGRA39)", rasterDpiMinimum: opts.pressDpi, maxTac: Math.min(300, colorCfg.tacLimit),
       raster: plates.raster, safeMm: layout.safeMm, finishingNotes,

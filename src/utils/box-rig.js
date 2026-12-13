@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { boundedMm, dimensionsMm } from "../domain/physical-limits.js";
 import { mailerEarWidth, mailerRimDepth, tuckDepth, tuckProfile } from "../domain/tuck-profile.js";
 
 export const STUDIO_FLOOR_Y = -0.002;
@@ -20,7 +21,7 @@ export function getStructureOpenMeta(templateId) {
 }
 
 function clamp01(v) {
-  return Math.max(0, Math.min(1, v));
+  return Number.isFinite(v)?Math.max(0,Math.min(1,v)):0;
 }
 
 /** Maps progress `t` over `[start, end]` into a smooth cubic ease-in-out `[0, 1]`. */
@@ -221,6 +222,8 @@ export function buildArticulatedPackageModel({
   createContactShadow,
 }) {
   const activeTemplate = resolveTemplateId(templateId, boxType);
+  dimensions=dimensionsMm(dimensions,true);
+  boardThickness=boundedMm(boardThickness,.2,8,1.5);
   const { longest, length: L, width: W, height: H } = getScaledDimensions(dimensions);
   const rawTh = ((Number(boardThickness) || 1.2) / longest) * 4.2;
   const th = Math.min(rawTh, Math.min(L, W, H) * 0.08);
@@ -416,7 +419,7 @@ export function buildArticulatedPackageModel({
 
     const reach = W - th * (mailer ? 2.7 : 1.65);
     const tongueThickness = th * 0.72;
-    const depthMm = tuckDepth(dimensions.width, dimensions.height, mailer, boardThickness);
+    const depthMm = tuckDepth(dimensions.width, dimensions.height, mailer, boardThickness,settings?.tuckMm);
     const profile = tuckProfile(dimensions.length, depthMm, boardThickness, mailer);
     const tongueLength = Math.min(depthMm * mmScale, H - th * 2, reach * 0.65);
     const tuck = new THREE.Group();
@@ -1028,6 +1031,7 @@ export function buildArticulatedPackageModel({
   }
 
   const wrappedApply = (rawT) => {
+    rawT=clamp01(rawT);
     applyOpenAmount(rawT);
     if (guidesGroup) {
       guidesGroup.visible = activeTemplate === "paper-bag" ? rawT >= 1 : rawT <= 0;

@@ -3,6 +3,8 @@ import { SegmentedControl } from "./SegmentedControl.jsx";
 import { GlassSelect } from "./GlassSelect.jsx";
 import { PrintProductionInspector } from "./PrintProductionInspector.jsx";
 import { convertUnit } from "../domain/print-preflight.js";
+import { maximumBoard } from "../domain/physical-limits.js";
+import {tuckDepth,tuckLimit,tuckTemplates} from "../domain/tuck-profile.js";
 import { computeDimensionTriple, DIELINE_TEMPLATES, getDielineTemplate } from "../domain/dieline-engine.js";
 
 const dimensionFields = [
@@ -33,9 +35,13 @@ export function BoxInspector({
   const selectedTemplate = getDielineTemplate(dielineTemplate);
   const triple = computeDimensionTriple({ dimensions, dimMode, boardThickness, templateId: selectedTemplate.id });
   const unit = printSettings.unit;
+  const maxBoard=maximumBoard(dimensions,dimMode);
+  const mailer=dielineTemplate==="mailer-0427";
+  const maxTuck=tuckLimit(triple.mfg.width,triple.mfg.height,mailer,boardThickness);
+  const currentTuck=tuckDepth(triple.mfg.width,triple.mfg.height,mailer,boardThickness,printSettings.tuckMm);
 
   const stepThickness = (delta) => {
-    const next = Math.max(0.2, Math.min(8, Math.round((Number(boardThickness) + delta) * 100) / 100));
+    const next = Math.max(0.2, Math.min(maxBoard, Math.round((Number(boardThickness) + delta) * 100) / 100));
     onChangeBoardThickness?.(next);
   };
 
@@ -76,6 +82,8 @@ export function BoxInspector({
             <span>{label}</span>
             <NumericDraftInput
               type="text"
+              min={20/(unit==="in"?25.4:1)}
+              max={1200/(unit==="in"?25.4:1)}
               value={convertUnit(dimensions[key], "mm", unit)}
               aria-label={`${label}度`}
               onCommit={(value) => {
@@ -94,17 +102,30 @@ export function BoxInspector({
           <button type="button" onClick={() => stepThickness(-0.1)} aria-label="减小纸板厚度" disabled={boardThickness <= 0.2}>−</button>
           <NumericDraftInput
             min={0.2}
-            max={8}
+            max={maxBoard}
+            title={"当前尺寸支持 0.2 至 "+maxBoard+" mm"}
             step="0.01"
             value={boardThickness}
             aria-label="纸板厚度毫米"
             onCommit={(value) => onChangeBoardThickness?.(Math.round(value * 100) / 100)}
           />
-          <button type="button" onClick={() => stepThickness(0.1)} aria-label="增大纸板厚度" disabled={boardThickness >= 8}>+</button>
+          <button type="button" onClick={() => stepThickness(0.1)} aria-label="增大纸板厚度" disabled={boardThickness >= maxBoard}>+</button>
           <small>mm</small>
         </div>
       </div>
 
+      {tuckTemplates.includes(dielineTemplate) && <div className="thickness-row tuck-row">
+        <span>插舌长度</span>
+        <div className="stepper">
+          <NumericDraftInput min={3} max={maxTuck} step="0.1" aria-label="插舌长度毫米" value={currentTuck}
+            title={"可用范围 3 至 "+maxTuck+" mm"}
+            onCommit={value=>onPrintSettingsChange({tuckMm:Number(value.toFixed(2))})}/>
+          <small>mm</small>
+          <button type="button" className="tuck-auto" aria-label="自动计算插舌长度" aria-pressed={printSettings.tuckMm==null}
+            disabled={printSettings.tuckMm==null} onClick={()=>onPrintSettingsChange({tuckMm:null})}>自动</button>
+        </div>
+      </div>}
+      {maxBoard<8 && <p className="color-mode-note">按当前盒身尺寸，纸板厚度上限为 {maxBoard} mm。</p>}
       <div className="triple-dim-summary">
         <div><span>制造尺寸</span><b>{triple.mfg.length} × {triple.mfg.width} × {triple.mfg.height} mm</b></div>
         <div><span>内尺寸</span><b>{triple.inner.length} × {triple.inner.width} × {triple.inner.height} mm</b></div>

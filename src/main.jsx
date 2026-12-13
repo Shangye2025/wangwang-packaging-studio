@@ -42,6 +42,8 @@ import { useExportController } from "./hooks/useExportController.js";
 import { recommendedBleedMm } from "./domain/press-margins.js";
 import { useExportMonitor } from "./hooks/useExportMonitor.js";
 import { releaseArtworkCache } from "./utils/press-artwork.js";
+import { boundedMm, dimensionsMm, maximumBoard } from "./domain/physical-limits.js";
+import { tuckDepth,tuckTemplates } from "./domain/tuck-profile.js";
 import { ExportProgress } from "./components/ExportProgress.jsx";
 import {
   boxTypes,
@@ -171,8 +173,8 @@ function App({ workspace, initialTab }) {
   const stageSettings = useMemo(() => ({ ...renderSettings, ...printSettings, boardFillColor }), [renderSettings, printSettings, boardFillColor]);
   const sheetLayoutParams = useMemo(() => ({
     boxType, templateId: dielineTemplate, dimensions, dimMode, boardThickness,
-    bleedMm: printSettings.bleedMm, safeMm: printSettings.safeMm, includeFlaps: dielineOptions.includeFlaps,
-  }), [boxType, dielineTemplate, dimensions, dimMode, boardThickness, printSettings.bleedMm, printSettings.safeMm, dielineOptions.includeFlaps]);
+    bleedMm: printSettings.bleedMm, safeMm: printSettings.safeMm,tuckMm:printSettings.tuckMm, includeFlaps: dielineOptions.includeFlaps,
+  }), [boxType, dielineTemplate, dimensions, dimMode, boardThickness, printSettings.bleedMm, printSettings.safeMm,printSettings.tuckMm,dielineOptions.includeFlaps]);
   const saveShortcutRef = useRef(null);
   const openShortcutRef = useRef(null);
   const projectFileInputRef = useRef(null);
@@ -427,7 +429,9 @@ function App({ workspace, initialTab }) {
     setDielineTemplate(resolved.id);
     setDimMode(["inner", "outer"].includes(snapshot.dimMode) ? snapshot.dimMode : "mfg");
     const thickness = Number(snapshot.boardThickness);
-    setBoardThickness(thickness >= 0.2 && thickness <= 8 ? thickness : resolved.defaultThickness);
+    const corrected=boundedMm(thickness,.2,maximumBoard(snapshot.dimensions,snapshot.dimMode),resolved.defaultThickness);
+    setBoardThickness(corrected);
+    if (snapshot.boardThickness!=null && thickness!==corrected) pushToast("原纸厚超出当前尺寸可用范围，已调整为 "+corrected+" mm，请核对后再制版。","busy");
     setBoardFillColor(/^#[0-9a-f]{6}$/i.test(snapshot.boardFillColor) ? snapshot.boardFillColor : "#f5efe4");
     setSheetArtworkUrl(snapshot.sheetArtworkUrl || "");
     setSheetArtworkSignature(snapshot.sheetArtworkSignature || "");
@@ -575,21 +579,32 @@ function App({ workspace, initialTab }) {
     await projectLibrary.loadVersions(projectId).catch(() => {});
   }
 
+  function applyPhysicalLimits(dims,board=boardThickness,mode=dimMode,template=dielineTemplate) {
+    const t=boundedMm(board,.2,maximumBoard(dims,mode),boardThickness);
+    if(t!==board) pushToast("纸厚已按盒身尺寸限制为 "+t+" mm，请确认选材。","busy");
+    setBoardThickness(t);
+    if(printSettings.tuckMm!=null && tuckTemplates.includes(template)) {
+      const {mfg}=computeDimensionTriple({dimensions:dims,boardThickness:t,dimMode:mode,templateId:template});
+      const depth=tuckDepth(mfg.width,mfg.height,template==="mailer-0427",t,printSettings.tuckMm);
+      if (depth!==printSettings.tuckMm) {
+        setPrintSettings(current=>({...current,tuckMm:depth}));
+        pushToast("插舌已根据折叠空间调整为 "+depth+" mm。","busy");
+      }
+    }
+  }
+
   function updateDimension(key, value) {
-    const numeric = Math.max(20, Math.min(1200, Number(value) || 20));
+    const numeric = boundedMm(value,20,1200,dimensions[key]);
     if (dimensions[key] === numeric) return;
     projectHistory.checkpoint("盒型尺寸");
-    setDimensions((current) => updateDimensionWithRatio(current, key, numeric, printSettings.lockRatio));
+    const next=dimensionsMm(updateDimensionWithRatio(dimensions,key,numeric,printSettings.lockRatio));
+    applyPhysicalLimits(next);
+    setDimensions(next);
     markDirty();
   }
 
   function updateBoxType(value) {
-    projectHistory.checkpoint("盒型");
-    setBoxType(value);
-    const nextTpl = defaultTemplateForBoxType(value);
-    setDielineTemplate(nextTpl);
-    setBoardThickness(getDielineTemplate(nextTpl).defaultThickness);
-    markDirty();
+    handleSelectDielineTemplate(defaultTemplateForBoxType(value));
   }
 
   function handleSelectDielineTemplate(templateId) {
@@ -600,7 +615,8 @@ function App({ workspace, initialTab }) {
     projectHistory.checkpoint("盒型模板");
     setDielineTemplate(tpl.id);
     setBoxType(tpl.boxType);
-    setBoardThickness(tpl.defaultThickness);
+    applyPhysicalLimits(dimensions,tpl.defaultThickness,dimMode,tpl.id);
+    if (printSettings.tuckMm!=null) setPrintSettings(current=>({...current,tuckMm:null}));
     if (dielineTemplate !== tpl.id && recommendedBleedMm(tpl.id, tpl.defaultThickness) === 5 && printSettings.bleedMm < 5) {
       pushToast("此盒型建议 5 mm 出血，可在「盒型 → 印刷参数」中采用。");
     }
@@ -760,6 +776,7 @@ function App({ workspace, initialTab }) {
     const preset = applyDimensionPreset(presetId);
     if (!preset) return;
     projectHistory.checkpoint("尺寸预设");
+    applyPhysicalLimits(preset);
     setDimensions(preset);
     markDirty();
   }
@@ -1032,7 +1049,7 @@ function App({ workspace, initialTab }) {
     hydrateProject(initialTab.project);
     setActiveProjectId(initialTab.projectId ?? null);
     setIsDirty(Boolean(initialTab.dirty));
-    setPreviewDimensions(initialTab.project.dimensions);
+    setPreviewDimensions(dimensionsMm(initialTab.project.dimensions));
     setActiveStep(previousUi.activeStep || "box");
     setActiveLayerMode(previousUi.activeLayerMode || "print");
     setSelectedFaceId(previousUi.selectedFaceId || "front");
@@ -1308,9 +1325,9 @@ function App({ workspace, initialTab }) {
             onSelectDielineTemplate={handleSelectDielineTemplate}
             dimensions={dimensions}
             dimMode={dimMode}
-            onChangeDimMode={(next) => changeStructureSetting("尺寸模式", dimMode, next, setDimMode)}
+            onChangeDimMode={(next) => changeStructureSetting("尺寸模式",dimMode,next,mode=>{setDimMode(mode);applyPhysicalLimits(dimensions,boardThickness,mode);})}
             boardThickness={boardThickness}
-            onChangeBoardThickness={(next) => changeStructureSetting("纸板厚度", boardThickness, next, setBoardThickness)}
+            onChangeBoardThickness={(next) => changeStructureSetting("纸板厚度",boardThickness,next,t=>applyPhysicalLimits(dimensions,t))}
             renderSettings={renderSettings}
             printSettings={printSettings}
             printResult={printResult}
