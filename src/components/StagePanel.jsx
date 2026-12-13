@@ -3,6 +3,7 @@ import { computeDimensionTriple } from "../domain/dieline-engine.js";
 import { SegmentedControl } from "./SegmentedControl.jsx";
 import { DielinePreview2D } from "./DielinePreview2D.jsx";
 import { getStructureOpenMeta } from "../utils/box-rig.js";
+import "./stage-tools.css";
 
 const BoxPreview = lazy(() => import("./BoxPreview.jsx").then((module) => ({ default: module.BoxPreview })));
 
@@ -41,7 +42,10 @@ export function StagePanel({
   dielineOptions,
   onChangeDielineOptions,
   onPreviewReady,
-  onResetView,
+  onSetView,
+  onLookAtFace,
+  cameraState,
+  onCameraChange,
   onSwitchPrint,
   onSwitchCraft,
   focusPreview,
@@ -82,7 +86,6 @@ export function StagePanel({
           >
             {focusPreview ? "退出专注" : "专注"}
           </button>
-          {show3d && <button type="button" title="重置 3D 视角" onClick={onResetView}>重置</button>}
           <button type="button" className={activeStep === "print" ? "is-active-tool" : ""} title="编辑印刷图" onClick={onSwitchPrint}>印刷图</button>
           <button type="button" className={activeStep === "craft" ? "is-active-tool" : ""} title="编辑工艺层" onClick={onSwitchCraft}>工艺</button>
         </div>
@@ -112,7 +115,7 @@ export function StagePanel({
               dielineOptions={dielineOptions}
               onChangeDielineOptions={onChangeDielineOptions}
               selectedFaceId={selectedFaceId}
-              onSelectFace={onSelectFace}
+              onSelectFace={id=>{onSelectFace(id);if(show3d) onLookAtFace(id);}}
               compact={stageView === "split"}
             />
           </div>
@@ -125,6 +128,9 @@ export function StagePanel({
               boardThickness={boardThickness}
               dimensions={manufacturingDimensions}
               onSelectFace={onSelectFace}
+              selectedFaceId={show2d || activeStep==="print" || activeStep==="craft" ? selectedFaceId : null}
+              cameraState={cameraState}
+              onCameraChange={onCameraChange}
               textures={textures}
               craftLayers={craftLayers}
               settings={renderSettings}
@@ -134,6 +140,11 @@ export function StagePanel({
               onReady={onPreviewReady}
             />
           </Suspense>
+          {show3d && <div className="model-views" role="group" aria-label="3D 快捷视角">
+            {[["front","正视"],["top","顶视"],["iso","等轴测"],["hero","复位"]].map(([view,label])=>
+              <button key={view} type="button" aria-label={view==="hero"?"视角复位":label} aria-pressed={(cameraState?.view||"hero")===view}
+                onClick={()=>onSetView(view)}>{label}</button>)}
+          </div>}
           {show3d && (
             <div className={`stage-open-control ${stageView === "split" ? "is-compact" : ""}`} role="region" aria-label="3D 纸盒开合模拟">
               <div className="stage-open-btns">

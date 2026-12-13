@@ -4,6 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { renderFaceCanvas } from "../utils/face-canvas.js";
+import {cameraPresets,validCamera,installSelection,selectModelFace,faceNormal} from "../utils/preview-tools.js";
 import { buildArticulatedPackageModel, STUDIO_FLOOR_Y, CONTACT_SHADOW_Y } from "../utils/box-rig.js";
 
 const foilRoughnessCache = new Map();
@@ -321,6 +322,9 @@ export function BoxPreview({
   transparentPreview,
   onReady,
   onSelectFace,
+  selectedFaceId,
+  cameraState,
+  onCameraChange,
 }) {
   const hostRef = useRef(null);
   const sceneRef = useRef(null);
@@ -329,6 +333,12 @@ export function BoxPreview({
   const modelReadyRef = useRef(null);
   const selectFaceRef = useRef(onSelectFace);
   selectFaceRef.current = onSelectFace;
+  const selectedRef = useRef(selectedFaceId);
+  selectedRef.current=selectedFaceId;
+  const poseRef=useRef(cameraState);
+  poseRef.current=cameraState;
+  const poseChanged=useRef(onCameraChange);
+  poseChanged.current=onCameraChange;
   const openAmountRef = useRef(openAmount);
   openAmountRef.current = openAmount;
 
@@ -363,8 +373,8 @@ export function BoxPreview({
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.target.set(0, 0.18, 0);
-    // Keep the orbit camera above the ground so users can never look up through the floor.
-    controls.maxPolarAngle = Math.PI / 2 - 0.04;
+    controls.maxPolarAngle = Math.PI - 1e-5;
+    let currentView="hero";
     const focus = new THREE.Sphere(new THREE.Vector3(0, 0.18, 0), 2.6);
 
     const ambient = new THREE.HemisphereLight("#f4f4f1", "#20242a", 0.86);
@@ -415,7 +425,7 @@ export function BoxPreview({
       const bounds = new THREE.Box3();
       const box = new THREE.Box3();
       body.traverseVisible((child) => {
-        if (!child.isMesh) return;
+        if (!child.isMesh || child.userData.excludeFromExport) return;
         if (!child.geometry.boundingBox) child.geometry.computeBoundingBox();
         bounds.union(box.copy(child.geometry.boundingBox).applyMatrix4(child.matrixWorld));
       });
@@ -425,9 +435,18 @@ export function BoxPreview({
       bounds.getBoundingSphere(focus);
       const direction = camera.position.clone().sub(controls.target);
       const distance = reset ? fitDistance() : direction.length() * fitDistance() / previousFit;
+      const saved=reset && validCamera(poseRef.current);
       if (reset) controls.target.copy(focus.center);
-      else controls.target.add(focus.center).sub(oldCenter);
+      else controls.target.sub(oldCenter).multiplyScalar(fitDistance()/previousFit).add(focus.center);
       camera.position.copy(controls.target).addScaledVector(direction.normalize(), distance);
+      if (saved) {
+        currentView=saved.view;
+        controls.target.addScaledVector(new THREE.Vector3(...saved.offset),focus.radius);
+        camera.position.copy(controls.target).addScaledVector(new THREE.Vector3(...saved.direction),saved.distance*fitDistance());
+      } else if(reset) {
+        currentView="hero";
+        positionPreset(camera,"hero");
+      }
       controls.minDistance = Math.max(0.1, focus.radius * 0.3);
       controls.maxDistance = Math.max(focus.radius * 16, fitDistance() * 3);
       camera.far = Math.max(100, controls.maxDistance + focus.radius * 2);
@@ -441,6 +460,10 @@ export function BoxPreview({
       animationFrame = requestAnimationFrame(() => {
         animationFrame = 0;
         controls.update();
+        const groundVisible=camera.position.y-controls.target.y>focus.radius*.1;
+        floor.visible=groundVisible;
+        const shadow=activeModelRef.current?.getObjectByName("contact-shadow");
+        if (shadow) shadow.visible=groundVisible;
         renderer.render(scene, camera);
       });
     }
@@ -460,18 +483,53 @@ export function BoxPreview({
     observer.observe(host);
 
     function positionPreset(targetCamera, viewId) {
-      const views = { hero: [4.4, 2.92, 5.2], front: [0, 0.02, 1], back: [0, 0.02, -1], top: [0, 1, 0.0001] };
-      const dir = new THREE.Vector3(...(views[viewId] || views.hero)).normalize();
+      const dir = new THREE.Vector3(...(cameraPresets[viewId] || cameraPresets.hero)).normalize();
       const model = activeModelRef.current;
       if (model && viewId !== "hero") dir.applyQuaternion(model.quaternion);
       targetCamera.position.copy(focus.center).addScaledVector(dir, fitDistance(targetCamera.aspect));
       targetCamera.lookAt(focus.center);
     }
 
-    const setCameraView = (viewId = "hero") => {
-      positionPreset(camera, viewId);
+    function getCameraState() {
+      const dir=camera.position.clone().sub(controls.target);
+      const rounded=values=>values.map(n=>Number(n.toFixed(7)));
+      return {view:currentView,distance:Number((dir.length()/fitDistance()).toFixed(7)),
+        direction:rounded(dir.normalize().toArray()),
+        offset:rounded(controls.target.clone().sub(focus.center).divideScalar(focus.radius).toArray())};
+    }
+    function savePose() {
+      const state=getCameraState();
+      if(JSON.stringify(state)!==JSON.stringify(poseRef.current)) {
+        poseRef.current=state;
+        poseChanged.current?.(state);
+      }
+    }
+    let beforeInteraction;
+    const startInteraction=()=>{beforeInteraction=JSON.stringify(getCameraState());};
+    const endInteraction=()=>{
+      if(!beforeInteraction || beforeInteraction===JSON.stringify(getCameraState())) return;
+      beforeInteraction=null;
+      currentView="custom";
+      controls.enableDamping=false;
+      controls.update();
+      controls.enableDamping=true;
+      savePose();
+    };
+    controls.addEventListener("start",startInteraction);
+    controls.addEventListener("end",endInteraction);
+
+    const setCameraView = (viewId = "hero", face=false) => {
+      const normal=face && faceNormal(activeModelRef.current,viewId);
+      if (normal) {
+        if(Math.abs(normal.y)>.9999) normal.add(new THREE.Vector3(0,0,.0001).applyQuaternion(activeModelRef.current.quaternion)).normalize();
+        camera.position.copy(focus.center).addScaledVector(normal,fitDistance());
+        camera.lookAt(focus.center);
+      } else positionPreset(camera, viewId);
+      currentView=face?"custom":viewId;
       controls.target.copy(focus.center);
       controls.update();
+      savePose();
+      invalidate();
     };
 
     async function readyModel() {
@@ -495,8 +553,12 @@ export function BoxPreview({
       const floorVisible = floor.visible;
       const contact = model.getObjectByName("contact-shadow");
       const contactVisible = contact?.visible;
+      const guides=model.getObjectByName("dieline-guides");
+      const guidesVisible=guides?.visible;
       const outputCamera = camera.clone();
       try {
+        selectModelFace(model,null);
+        if (guides) guides.visible=false;
         if (size?.width && size?.height) {
           renderer.setPixelRatio(1);
           renderer.setSize(size.width, size.height, false);
@@ -506,8 +568,8 @@ export function BoxPreview({
         }
         if (options.view) positionPreset(outputCamera, options.view);
         scene.background = transparent ? null : sceneRef.current.backdropTexture;
-        floor.visible = !transparent;
-        if (contact) contact.visible = !transparent;
+        floor.visible = !transparent && outputCamera.position.y-(options.view?focus.center.y:controls.target.y)>focus.radius*.1;
+        if (contact) contact.visible = floor.visible;
         renderer.render(scene, outputCamera);
         const prefix = transparent ? "packaging-render-transparent" : "packaging-render";
         const view = options.view ? `-${options.view}` : "";
@@ -520,6 +582,8 @@ export function BoxPreview({
         scene.background = background;
         floor.visible = floorVisible;
         if (contact) contact.visible = contactVisible;
+        if (guides) guides.visible=guidesVisible;
+        selectModelFace(model,selectedRef.current);
         if (size?.width && size?.height) {
           renderer.setPixelRatio(pixelRatio);
           renderer.setSize(originalSize.x, originalSize.y, false);
@@ -586,6 +650,8 @@ export function BoxPreview({
         setCameraView("hero");
       },
       setView: setCameraView,
+      showFace:id=>setCameraView(id,true),
+      getCameraState,
       capturePng: (options = {}) => capturePng(options),
       exportPng: async (options = {}) => {
         const result = await capturePng(options);
@@ -632,6 +698,8 @@ export function BoxPreview({
       cancelAnimationFrame(animationFrame);
       observer.disconnect();
       controls.removeEventListener("change", invalidate);
+      controls.removeEventListener("start",startInteraction);
+      controls.removeEventListener("end",endInteraction);
       controls.dispose();
       canvas.removeEventListener("pointerdown", pointerDown);
       canvas.removeEventListener("pointermove", pointerMove);
@@ -652,6 +720,7 @@ export function BoxPreview({
       keyLight.shadow.dispose();
       renderer.dispose();
       host.removeChild(renderer.domElement);
+      sceneRef.current=null;
       onReady(null);
     };
   }, []);
@@ -690,6 +759,8 @@ export function BoxPreview({
       model.userData?.applyOpenAmount?.(openAmountRef.current);
       model.visible = true;
       model.name = "package-model";
+      installSelection(model);
+      selectModelFace(model,selectedRef.current);
       activeModelRef.current = model;
       pendingModelRef.current = null;
       const fitKey = model.userData?.fitKey || "";
@@ -718,7 +789,12 @@ export function BoxPreview({
     ready.catch((error) => console.warn("贴图加载失败", error));
   }, [boxType, dielineTemplate, boardThickness, dimensions, textures, craftLayers, settings.boardFillColor, settings.paper, settings.finish, settings.craftType, settings.craftIntensity, settings.showGuides, settings.bleedMm, settings.safeMm]);
 
-  // 60fps direct hinge articulation — zero geometry rebuild while dragging the open/close bar!
+  useEffect(()=>{
+    selectModelFace(activeModelRef.current,selectedFaceId);
+    sceneRef.current?.invalidate();
+  },[selectedFaceId]);
+
+  // Update hinge poses without rebuilding panel geometry.
   useEffect(() => {
     const model = activeModelRef.current;
     if (model) {
@@ -768,5 +844,6 @@ export function BoxPreview({
     refs.invalidate();
   }, [stageBackdrop, transparentPreview]);
 
-  return <div className={`preview-host ${transparentPreview ? "transparent-preview" : ""}`} ref={hostRef} />;
+  return <div className={`preview-host ${transparentPreview ? "transparent-preview" : ""}`} data-selected-face={selectedFaceId}
+    data-view={cameraState?.view||"hero"} ref={hostRef} />;
 }

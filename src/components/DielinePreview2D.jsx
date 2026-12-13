@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GlassSelect } from "./GlassSelect.jsx";
+import { PanelDirections, panelGuide } from "./PanelDirections.jsx";
 import { buildDielineLayout, DIELINE_TEMPLATES } from "../domain/dieline-engine.js";
 import { computeSafePxPerMm, renderDielineCanvas } from "../utils/dieline-render.js";
 
@@ -58,6 +59,8 @@ export function DielinePreview2D({
   const [renderedUrl, setRenderedUrl] = useState("");
   const [renderError, setRenderError] = useState(false);
   const [rendering, setRendering] = useState(false);
+  const [showDirections,setShowDirections]=useState(true);
+  useEffect(()=>()=>{if(renderedUrl) URL.revokeObjectURL(renderedUrl);},[renderedUrl]);
 
   useEffect(() => {
     if (!toolsOpen) return;
@@ -108,16 +111,18 @@ export function DielinePreview2D({
       includeBleed: dielineOptions.includeGuides,
       includeSafe: dielineOptions.includeGuides,
       includeDimensions: dielineOptions.includeDimensions,
-      showFaceLabels: true,
-      selectedFaceId,
+      showFaceLabels: false,
       backgroundColor: "#f7f9fc",
       drawDraftingGrid: true,
       exportColor: softProofActive ? exportColor : null,
       applyColorPipeline: softProofActive,
     })
-      .then((canvas) => {
+      .then(async canvas => {
+        const blob=cancelled?null:await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+        canvas.width=canvas.height=1;
         if (cancelled) return;
-        setRenderedUrl(canvas.toDataURL("image/png"));
+        if (!blob) throw new Error("刀模预览生成失败");
+        setRenderedUrl(URL.createObjectURL(blob));
         setRendering(false);
       })
       .catch(() => {
@@ -139,7 +144,6 @@ export function DielinePreview2D({
     dielineOptions.includeCraftOverlay,
     dielineOptions.includeGuides,
     dielineOptions.includeDimensions,
-    selectedFaceId,
     softProofActive,
     exportColor,
   ]);
@@ -203,9 +207,10 @@ export function DielinePreview2D({
         const mmX = ((event.clientX - rect.left) / Math.max(1, rect.width)) * layout.sheetWidth;
         const mmY = ((event.clientY - rect.top) / Math.max(1, rect.height)) * layout.sheetHeight;
         const hit = layout.panels.find(
-          (p) => p.faceId && containsPoint(p.polygon, mmX, mmY),
+          (p) => containsPoint(p.polygon, mmX, mmY),
         );
-        if (hit?.faceId) onSelectFace(hit.faceId);
+        const face=hit && panelGuide(hit,layout).face;
+        if (face) onSelectFace(face);
       }
     }
   };
@@ -335,12 +340,17 @@ export function DielinePreview2D({
         onPointerCancel={handlePointerUp}
         onLostPointerCapture={() => { dragRef.current = null; }}
       >
+        <button className="directions-toggle" type="button" aria-pressed={showDirections}
+          onPointerDown={event=>event.stopPropagation()} onClick={()=>setShowDirections(value=>!value)}
+          title="箭头表示合盒后文字的上方。仅用于编辑，不会印刷。">↑ 文字朝向</button>
         {renderedUrl ? (
           <div
             className="dieline-2d-sheet"
             style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
           >
             <img ref={canvasHostRef} src={renderedUrl} alt="2D 印刷平面刀模展开图" draggable={false} />
+            <PanelDirections imageRef={canvasHostRef} layout={layout} selected={selectedFaceId}
+              zoom={zoom} visible={showDirections} onSelect={onSelectFace}/>
           </div>
         ) : (
           <div className="preview-boot light">{rendering ? "正在合成 2D 印刷刀模图..." : renderError ? "刀模预览生成失败，请检查图稿或调整尺寸" : "等待生成刀模预览"}</div>

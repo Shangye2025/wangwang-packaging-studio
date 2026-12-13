@@ -1,0 +1,34 @@
+.dieline-2d-sheet {position:relative}
+.panel-directions {position:absolute; flex:none; pointer-events:none; overflow:visible}
+.panel-directions [role="button"] {pointer-events:all; cursor:pointer; outline:none}
+.panel-directions [role="button"]:hover > polygon,
+.panel-directions [role="button"]:focus-visible > polygon {stroke:#135cee;stroke-width:2;fill:#307bff22}
+.dieline-2d-viewport .directions-toggle {
+  position:absolute; top:9px; left:9px; z-index:3; height:28px;
+  padding:4px 10px; background:#fff; color:#43506a; font-size:12px; font-weight:600;
+  border-radius:7px; border:1px solid #cbd4e3; box-shadow:0 2px 6px #151e3512;
+}
+.dieline-2d-viewport .directions-toggle[aria-pressed="true"] {
+  border-color:#9db6ea; background:#edf3ff; color:#2254b3;
+}
+.model-views {
+  position:absolute; z-index:5; left:50%; transform:translateX(-50%); top:11px;
+  display:flex; align-items:center; justify-content:center; gap:3px; padding:3px;
+  width:max-content; max-width:calc(100% - 12px); border:1px solid var(--th-border);
+  background:var(--th-stage-chrome); backdrop-filter:blur(14px); border-radius:10px;
+  box-shadow:0 2px 9px #0001;
+}
+.model-views button {
+  display:flex; align-items:center; justify-content:center; gap:5px; height:28px;
+  padding:0 10px; color:var(--th-text); background:none; border:0;
+  font-size:12px; font-weight:550; white-space:nowrap; border-radius:7px;
+}
+.model-views button:hover {background:var(--th-btn-hover-bg)}
+.model-views button[aria-pressed="true"] {background:var(--th-accent);color:var(--th-accent-text)}
+@container model-pane (max-width:295px) {
+  .model-views button {padding:0 6px; font-size:11px}
+}
+@container model-pane (max-width:208px) {
+  .model-views {display:grid;grid-template-columns:1fr 1fr}
+  .model-views button {height:22px}
+}

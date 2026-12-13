@@ -174,6 +174,28 @@ try {
   await page.keyboard.press("Control+z");
   await page.keyboard.press("Control+y");
   pass("original PNG, rotation history, aspect lock, bleed fill and two magnetic axes");
+  await tab("2D+3D 分屏").click();
+  const panel=id=>page.locator('.panel-directions [data-face="'+id+'"]').first();
+  await panel("right").waitFor();
+  assert.equal(await panel("bottom").getAttribute("data-rotation"),"180");
+  assert.match(await panel("right").getAttribute("aria-label"),/右侧，文字朝上/);
+  await panel("right").click();
+  await page.locator('.preview-host[data-selected-face="right"]').waitFor();
+  await page.locator('.panel-directions [data-face="right"][aria-pressed="true"]').waitFor();
+  await pause(450);
+  await screenshot("linked");
+  await button("正视").click();
+  await pause();
+  await page.locator(".preview-host canvas").click();
+  await page.locator('.panel-directions [data-face="front"][aria-pressed="true"]').waitFor();
+  await page.locator('.preview-host[data-selected-face="front"]').waitFor();
+  await screenshot("linked-front");
+  await tab("3D 预览").click();
+  for (const label of ["顶视","视角复位","等轴测"]) {
+    await button(label).click();
+    assert.equal(await button(label).getAttribute("aria-pressed"),"true");
+  }
+  pass("face directions, 2D to 3D and 3D to 2D picking, camera presets");
   const slider=page.locator(".stage-open-slider");
   await slider.press("End");assert.equal(await slider.inputValue(),"100");
   await slider.press("Home");assert.equal(await slider.inputValue(),"0");
@@ -196,6 +218,8 @@ try {
   assert.equal(saved.material,"亮膜");
   assert.equal(saved.amount,0.43);assert.equal(saved.board,.55);
   assert.equal(saved.count,1);
+  assert.equal(saved.camera.view,"iso");
+  assert.equal(saved.camera.direction.length,3);
   assert.equal(hash(Buffer.from(texture.url.split(",")[1],"base64")),hash(bytes));
   assert.equal(texture.rotation,0);
   assert.ok(texture.scale>1 && Math.abs(texture.offsetX)+Math.abs(texture.offsetY)<1e-6);
@@ -208,6 +232,7 @@ try {
   await page.locator(".workflow-summary").filter({hasText:"已载入 6/6"}).waitFor();
   assert.equal(await field("项目名称").inputValue(),name);
   assert.equal(await sliderForCurrentPage(),"43");
+  assert.equal(await button("等轴测").getAttribute("aria-pressed"),"true");
   await pause(1100);
   await screenshot("reopen");
   pass("process restart after removing the only input file, six faces restored");

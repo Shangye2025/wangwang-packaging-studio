@@ -141,6 +141,7 @@ function App({ workspace, initialTab }) {
   const [themeId, setThemeId] = useState(readSavedThemeId);
   const [stageView, setStageView] = useState("3d");
   const [boxOpenAmount, setBoxOpenAmount] = useState(0);
+  const [cameraState,setCameraState] = useState(()=>initialTab.project?.cameraState || null);
   const boxOpenAnimRef = useRef(0);
   const boxOpenValueRef = useRef(0);
   boxOpenValueRef.current = boxOpenAmount;
@@ -165,8 +166,8 @@ function App({ workspace, initialTab }) {
   const [dielineOptions, setDielineOptions] = useState(defaultDielineOptions);
   const projectStructure = useMemo(() => ({
     dielineTemplate, dimMode, boardThickness, boardFillColor, sheetArtworkUrl, sheetArtworkSignature, dielineOptions,
-    stageView, boxOpenAmount, sheetSource, sourceFiles: retainedSources,
-  }), [dielineTemplate, dimMode, boardThickness, boardFillColor, sheetArtworkUrl, sheetArtworkSignature, dielineOptions, stageView, boxOpenAmount, sheetSource, retainedSources]);
+    stageView, boxOpenAmount, cameraState, sheetSource, sourceFiles: retainedSources,
+  }), [dielineTemplate, dimMode, boardThickness, boardFillColor, sheetArtworkUrl, sheetArtworkSignature, dielineOptions, stageView, boxOpenAmount, cameraState, sheetSource, retainedSources]);
   const stageSettings = useMemo(() => ({ ...renderSettings, ...printSettings, boardFillColor }), [renderSettings, printSettings, boardFillColor]);
   const sheetLayoutParams = useMemo(() => ({
     boxType, templateId: dielineTemplate, dimensions, dimMode, boardThickness,
@@ -435,6 +436,7 @@ function App({ workspace, initialTab }) {
     if (resetPose) {
       setStageView(["2d", "split"].includes(snapshot.stageView) ? snapshot.stageView : "3d");
       setBoxOpenDirect(snapshot.boxOpenAmount ?? 0);
+      setCameraState(snapshot.cameraState || null);
     }
   }
 
@@ -1251,17 +1253,23 @@ function App({ workspace, initialTab }) {
         activeLayerMode={activeLayerMode}
         selectedFaceId={selectedFaceId}
         selectedFaceLabel={selectedFace.label}
-        onSelectFace={setSelectedFaceId}
+        onSelectFace={face=>{
+          setSelectedFaceId(face);
+          if (activeStep!=="craft" && activeStep!=="print") switchStep("print");
+        }}
         stageView={stageView}
         onChangeStageView={setStageView}
         stageBackdrop={currentTheme.stageBackdrop}
         openAmount={boxOpenAmount}
-        onChangeOpenAmount={setBoxOpenDirect}
-        onAnimateOpenAmount={animateBoxOpenTo}
+        onChangeOpenAmount={value=>{if(value!==boxOpenAmount) markDirty();setBoxOpenDirect(value);}}
+        onAnimateOpenAmount={value=>{if(value!==boxOpenAmount) markDirty();animateBoxOpenTo(value);}}
+        cameraState={cameraState}
+        onCameraChange={state=>{setCameraState(state);markDirty();}}
+        onSetView={view=>previewApi?.setView(view)}
+        onLookAtFace={id=>previewApi?.showFace(id)}
         dielineOptions={dielineOptions}
         onChangeDielineOptions={changeDielineOptions}
         onPreviewReady={setPreviewApi}
-        onResetView={() => previewApi?.resetView()}
         onSwitchPrint={() => { setActiveLayerMode("print"); setActiveStep("print"); }}
         onSwitchCraft={() => { setActiveLayerMode("craft"); setActiveStep("craft"); }}
         focusPreview={panelLayout.focusPreview}
