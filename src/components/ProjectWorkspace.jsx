@@ -58,7 +58,7 @@ export function ProjectWorkspace({Editor}) {
     const captured = editorRef.current?.capture();
     if (!captured) return tab;
     const projectId = captured.projectId ?? captured.id ?? null;
-    return {...tab, ...captured, id: tab.id, projectId, identity: tab.identity,
+    return {...tab, ...captured, id: tab.id, projectId,
       name: captured.name || captured.project?.name || tab.name, blank: tab.blank && !captured.dirty && !projectId};
   }
 
@@ -98,7 +98,14 @@ export function ProjectWorkspace({Editor}) {
   async function open(project, options = {}) {
     const tabs = await parkedTabs();
     const active = tabs.find(tab => tab.id === current.current.activeId);
-    const identity = identityKey(options.identity), projectId = options.projectId ?? null;
+    let identity = identityKey(options.identity), projectId = options.projectId ?? null;
+    // A crash draft may refer to a project that is already open. Never give
+    // two tabs permission to autosave over the same library entry.
+    if (options.recovery && tabs.some(tab => (projectId && tab.projectId === projectId) || (identity && tab.identity === identity))) {
+      projectId = null;
+      identity = null;
+      project = {...project, name: (project.name || "未命名包装") + "（恢复副本）"};
+    }
     const existing = !options.recovery && tabs.find(tab => (identity && tab.identity === identity) || (projectId && tab.projectId === projectId));
     if (existing && !options.replace) {
       if (existing.id !== active.id) commit(tabs, existing.id);
@@ -108,13 +115,17 @@ export function ProjectWorkspace({Editor}) {
     const tab = {...emptyTab(), project, projectId, identity, blank: !project,
       dirty: Boolean(options.dirty), name: project?.name || "未命名包装", ui: options.ui, history: options.history};
     if (options.tabId && !tabs.some(item => item.id === options.tabId)) tab.id = options.tabId;
-    const replace = existing || (project && active.blank ? active : null);
-    if (replace?.dirty && options.replace) {
-      if (replace.id === active.id) await editorRef.current?.discard?.();
-      await clearSlot(replace.id);
+    let replace = existing || (project && active.blank ? active : null);
+    if (existing?.dirty && options.replace) {
+      // If the user edited during a version read, keep their work detached.
+      const draft = {...existing, projectId:null, identity:null};
+      tabs[tabs.indexOf(existing)] = draft;
+      await desktop?.writeRecovery?.({...createRecoveryRecord(draft.project), activeProjectId:null}, draft.id);
+      replace = null;
     }
     const next = replace ? tabs.map(item => item.id === replace.id ? tab : item) : [...tabs, tab];
     commit(next, tab.id);
+    if (!project && active.dirty) editorRef.current?.notice?.("原项目尚未保存，修改已保留在原标签。", "busy");
     return tab.id;
   }
 
@@ -165,6 +176,7 @@ export function ProjectWorkspace({Editor}) {
   useEffect(() => {
     let mounted = true;
     const checkClose = event => {
+      if (document.activeElement?.matches("input, textarea")) flushSync(() => document.activeElement.blur());
       const dirty = current.current.tabs.some(tab => tab.id !== current.current.activeId && tab.dirty);
       if (dirty || captureActive().dirty || locked.current) {
         event.preventDefault();
@@ -197,6 +209,15 @@ export function ProjectWorkspace({Editor}) {
     return true;
   }
 
+  function hasUnsavedProject(projectId) {
+    if (!projectId) return false;
+    const {tabs, activeId} = current.current;
+    return tabs.some(item => {
+      const tab = item.id === activeId ? captureActive() : item;
+      return tab.dirty && tab.projectId === projectId;
+    });
+  }
+
   function updateLibraryTabs(projectId, renameTo) {
     const {tabs, activeId} = current.current;
     const changed = [];
@@ -204,7 +225,7 @@ export function ProjectWorkspace({Editor}) {
     const next = tabs.map(tab => {
       if (!projectId) return tab;
       if (tab.id === activeId) {
-        if (!renameTo && (tab.projectId === projectId || captureActive().projectId === projectId)) {
+        if (!renameTo && captureActive().projectId === projectId) {
           resetActive = true;
           return {...emptyTab(), id: tab.id};
         }
@@ -225,12 +246,13 @@ export function ProjectWorkspace({Editor}) {
   }
 
   const workspace = {
-    editorRef, activeId: model.activeId, tabs: model.tabs, pending,
+    editorRef, activeId: model.activeId, tabs: model.tabs, pending, hasUnsavedProject,
+    changeLibrary: run,
     newTab: () => run(() => open(null)), openProject: (project, options) => run(() => open(project, options)),
     activate: id => run(() => switchTo(id)), close: id => run(() => closeTab(id)),
     libraryRenamed: (projectId, name) => updateLibraryTabs(projectId, name),
     libraryRemoved: projectId => updateLibraryTabs(projectId, null),
-    closeWindow: () => desktop?.closeWindow?.(), recovery: recoveries[0]?.record || null,
+    closeWindow: () => desktop?.closeWindow?.(), recovery: recoveries[0]?.record || null, recoveryCount: recoveries.length,
     restoreRecovery: () => run(() => resolveRecovery(true)), discardRecovery: () => run(() => resolveRecovery(false)),
   };
   const active = model.tabs.find(tab => tab.id === model.activeId);

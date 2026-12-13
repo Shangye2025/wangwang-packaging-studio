@@ -18,6 +18,7 @@ import { VersionHistoryView } from "./components/VersionHistoryView.jsx";
 import { RecoveryPrompt } from "./components/RecoveryPrompt.jsx";
 import { PrintCraftInspector } from "./components/PrintCraftInspector.jsx";
 import { ProjectToolbar } from "./components/ProjectToolbar.jsx";
+import { TextInputDialog } from "./components/TextInputDialog.jsx";
 import { StagePanel } from "./components/StagePanel.jsx";
 import { ToastStack as ToastStackPanel } from "./components/ToastStack.jsx";
 import { WorkflowRail } from "./components/WorkflowRail.jsx";
@@ -80,6 +81,8 @@ function App({ workspace, initialTab }) {
   const [craftLayers, setCraftLayers] = useState(starterCraftLayers);
   const [projects, setProjects] = useState([]);
   const [activeProjectId, setActiveProjectId] = useState(null);
+  const [sourceIdentity, setSourceIdentity] = useState(initialTab.identity);
+  const [copyName, setCopyName] = useState(null);
   const [boxType, setBoxType] = useState("foldingCarton");
   const [exportSize, setExportSize] = useState("current");
   const [customExportSize, setCustomExportSize] = useState({ width: 2400, height: 1800 });
@@ -174,6 +177,7 @@ function App({ workspace, initialTab }) {
 
   const loadedCount = useMemo(() => Object.values(textures).filter(Boolean).length, [textures]);
   const craftCount = useMemo(() => Object.values(craftLayers).filter(Boolean).length, [craftLayers]);
+  const projectState = activeProjectId ? "" : initialTab.blank ? "新项目" : "未存入项目库";
   const workflowStatuses = useMemo(() => deriveWorkflowStatuses({
     dimensions,
     textures,
@@ -182,7 +186,8 @@ function App({ workspace, initialTab }) {
     assistantResult,
     aiResult,
     isDirty,
-  }), [dimensions, textures, craftLayers, aiPrompt, assistantResult, aiResult, isDirty]);
+    projectState,
+  }), [dimensions, textures, craftLayers, aiPrompt, assistantResult, aiResult, isDirty, projectState]);
   const exportPreflight = useMemo(() => runExportPreflight({ dimensions: computeDimensionTriple(sheetLayoutParams).mfg, textures, craftLayers, isDirty, aiResult, printSettings, dielineTemplate, boardThickness }), [sheetLayoutParams, textures, craftLayers, isDirty, aiResult, printSettings, dielineTemplate, boardThickness]);
   const printResult = useMemo(() => evaluatePrintPreflight({
     ...printSettings, dimensions: computeDimensionTriple(sheetLayoutParams).mfg, textures, templateId: sheetLayoutParams.templateId,
@@ -204,7 +209,7 @@ function App({ workspace, initialTab }) {
     : "当前画布";
 
   const projectController = useProjectController({
-    projectStructure, applyProjectStructure, desktopApi, previewApi, pngExportOptions, assetPath, projectHistory, tabId:initialTab.id, openTab:workspace.openProject, pushToast,
+    projectStructure, applyProjectStructure, desktopApi, previewApi, pngExportOptions, assetPath, projectHistory, tabId:initialTab.id, openTab:workspace.openProject, sourceIdentity, pushToast,
     projectName, setProjectName, boxType, setBoxType, dimensions, setDimensions, textures, setTextures,
     craftLayers, setCraftLayers, projects, setProjects, activeProjectId, setActiveProjectId,
     renderSettings, setRenderSettings, printSettings, setPrintSettings, exportSize, setExportSize,
@@ -236,13 +241,13 @@ function App({ workspace, initialTab }) {
     available: projectLibrary.available,
     activeProjectId,
     isDirty,
-    projectBusy: projectLibrary.busy,
+    projectBusy: projectLibrary.busy || workspace.pending || copyName !== null || sheetImportBusy || sheetImport || maskEditor,
     aiBusy,
     exportBusy,
     saveCurrent: projectLibrary.saveCurrent,
   });
 
-  saveShortcutRef.current = handleSaveProject;
+  saveShortcutRef.current = asCopy => asCopy ? requestSaveAs() : handleSaveProject();
   openShortcutRef.current = chooseProjectFile;
 
   const exportMonitor = useExportMonitor(desktopApi);
@@ -323,13 +328,17 @@ function App({ workspace, initialTab }) {
 
   useEffect(() => {
     const handleKeyDown = (event) => {
-      if (event.defaultPrevented || event.isComposing) return;
+      if (event.defaultPrevented || event.isComposing || event.altKey) return;
+      if (document.querySelector(".project-editor-host[inert]") || dragRef.current || assetReads.current) {
+        if ((event.ctrlKey || event.metaKey) && /^(s|o|z|y|w|n)$/i.test(event.key)) event.preventDefault();
+        return;
+      }
       if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) {
         if (event.key === "Escape") setHelpOpen(false);
         return;
       }
       const key = event.key.toLowerCase();
-      const isTyping = ["INPUT", "TEXTAREA", "SELECT"].includes(event.target?.tagName);
+      const isTyping = event.target?.matches('textarea, select, input:not([type="range"]):not([type="checkbox"]), [contenteditable="true"]');
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && key === "o") {
         event.preventDefault();
         if (event.repeat) return;
@@ -339,20 +348,23 @@ function App({ workspace, initialTab }) {
       }
       if (!isTyping && (event.ctrlKey || event.metaKey) && key === "z") {
         event.preventDefault();
+        if (event.repeat) return;
         if (event.shiftKey) redoProject();
         else undoProject();
         return;
       }
       if (!isTyping && (event.ctrlKey || event.metaKey) && key === "y") {
         event.preventDefault();
+        if (event.repeat) return;
         redoProject();
         return;
       }
-      if ((event.ctrlKey || event.metaKey) && key === "s") {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && key === "s") {
         event.preventDefault();
         if (event.repeat) return;
         if (isTyping) flushSync(() => event.target.blur());
-        saveShortcutRef.current?.();
+        saveShortcutRef.current?.(event.shiftKey);
+        return;
       }
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === "e") {
         event.preventDefault();
@@ -483,9 +495,53 @@ function App({ workspace, initialTab }) {
     if (stepId === "print") setActiveLayerMode("print");
   }
 
-  async function handleSaveProject(forceNew = false) {
-    if (projectLibrary.available) return projectLibrary.saveCurrent(forceNew).catch(() => null);
-    return saveProject(forceNew);
+  function requestSaveAs() {
+    if (projectLibrary.busy || assetReads.current) {
+      pushToast("请等待当前操作完成再另存。", "busy");
+      return;
+    }
+    const base = (projectName.trim() || "未命名包装").slice(0, 68);
+    const names = new Set(projects.map(project => project.name));
+    let name = base + " 副本";
+    for (let n = 2; names.has(name); n++) name = base + " 副本 " + n;
+    setCopyName(name);
+  }
+
+  async function handleSaveProject(forceNew = false, name) {
+    if (assetReads.current || sheetImportBusy) {
+      pushToast("正在载入图片，请稍后保存。", "busy");
+      return null;
+    }
+    const saved = projectLibrary.available
+      ? await projectLibrary.saveCurrent(forceNew, "manual", name).catch(() => null)
+      : saveProject(forceNew, name);
+    if (saved && forceNew) setSourceIdentity(null);
+    return saved;
+  }
+
+  function requestRemoval(projectId) {
+    return workspace.changeLibrary(async () => {
+      if (workspace.hasUnsavedProject(projectId)) {
+        pushToast("这个项目还有未保存的修改。请先保存，或关闭对应标签并放弃修改，再删除。", "error");
+        return;
+      }
+      if (!projectLibrary.available) return deleteProject(projectId);
+      if (window.confirm("确定将此项目移入回收站吗？")) {
+        await projectLibrary.trashProject(projectId);
+        if (projectId === activeProjectId) setSourceIdentity(null);
+      }
+    });
+  }
+
+  function requestRestore(versionId) {
+    const projectId = projectLibrary.historyProjectId;
+    if (workspace.hasUnsavedProject(projectId)) {
+      pushToast("原项目还有未保存的修改。请先保存，或选择「恢复为新项目」并排查看。", "error");
+      return;
+    }
+    if (window.confirm("恢复后当前项目会切换到所选版本，确定继续吗？")) {
+      return projectLibrary.restoreVersion(projectId, versionId, false).catch(() => {});
+    }
   }
 
   async function openProjectFileForEditing(file) {
@@ -526,6 +582,9 @@ function App({ workspace, initialTab }) {
 
   function handleSelectDielineTemplate(templateId) {
     const tpl = getDielineTemplate(templateId);
+    if (tpl.id === dielineTemplate) return;
+    if (sheetArtworkUrl && !window.confirm("切换盒型后需要重新对齐整版图。现有贴图会保留，可以撤销。本次继续切换吗？")) return;
+    if (isDirty) pushToast("项目尚未保存。已保留切换前的设计，可按 Ctrl+Z 撤销。", "busy", "template");
     projectHistory.checkpoint("盒型模板");
     setDielineTemplate(tpl.id);
     setBoxType(tpl.boxType);
@@ -976,7 +1035,7 @@ function App({ workspace, initialTab }) {
   workspace.editorRef.current = {
     capture: () => ({
       project:createProjectSnapshot(activeProjectId || initialTab.id), projectId:activeProjectId,
-      name:projectName, dirty:isDirty, history:projectHistory.store,
+      name:projectName, dirty:isDirty, history:projectHistory.store, identity:sourceIdentity,
       ui:{activeStep, activeLayerMode, selectedFaceId, workspaceView, aiForm, aiResult, aiMessage,
         aiWorkspaceMode, aiApplyFaceId, aiApplyLayerMode, assistantTask, exportReceipt, lastOutputFolder,
         historyProjectId:projectLibrary.historyProjectId, focusPreview:panelLayout.focusPreview},
@@ -985,11 +1044,11 @@ function App({ workspace, initialTab }) {
     discard: projectController.discardChangesOnClose,
     flushRecovery: projectController.flushRecovery,
     get busy() {
-      return Boolean(assetReads.current || exportBusy || aiBusy || sheetImportBusy || sheetImport || maskEditor ||
+      return Boolean(assetReads.current || exportBusy || aiBusy || sheetImportBusy || sheetImport || maskEditor || copyName !== null ||
         autosave.saving || (projectLibrary.busy && !["正在读取项目","正在打开项目","正在恢复版本"].includes(projectLibrary.busy)));
     },
     showDesign: () => setWorkspaceView("design"),
-    notice: message => pushToast(message, "error"),
+    notice: (message, kind = "error") => pushToast(message, kind),
   };
 
   const windowApi = {
@@ -1016,7 +1075,9 @@ function App({ workspace, initialTab }) {
         </div>
         <div className="titlebar-projects">
           <ProjectTabBar workspace={workspace} name={projectName} dirty={isDirty} />
-          <div className={`titlebar-status ${isDirty ? "is-dirty" : "is-saved"}`}>{isDirty ? "有未保存修改" : "已保存"}</div>
+          <div className={`titlebar-status ${isDirty ? "is-dirty" : activeProjectId ? "is-saved" : "is-new"}`} role="status">
+            {projectLibrary.busy === "正在保存" || autosave.saving ? "保存中…" : isDirty ? "有未保存修改" : projectState || "已保存"}
+          </div>
         </div>
         {desktopApi && (
           <div className="window-controls">
@@ -1062,12 +1123,12 @@ function App({ workspace, initialTab }) {
         exportColor={exportColor}
         exportBusy={exportBusy}
         exportMenuOpen={exportMenuOpen}
-        onProjectNameChange={(value) => { setProjectName(value); markDirty(); }}
+        onProjectNameChange={(value) => { projectHistory.checkpoint("项目名称", 800); setProjectName(value); markDirty(); }}
         onCreateProject={workspace.newTab}
         onOpenProjectFile={chooseProjectFile}
         openingFile={projectController.openingFile}
         onSaveProject={() => handleSaveProject()}
-        onSaveProjectAs={() => handleSaveProject(true)}
+        onSaveProjectAs={requestSaveAs}
         onUndo={undoProject}
         onRedo={redoProject}
         canUndo={projectHistory.canUndo}
@@ -1093,7 +1154,12 @@ function App({ workspace, initialTab }) {
         onExportDielineDxf={() => runExportAction(exportDielineDxf, "导出 CAD 刀模 DXF")}
         onExportAiPromptPack={() => runExportAction(exportAiPromptPack, "导出 AI 提示词")}
       />
-      <RecoveryPrompt record={workspace.recovery} onRestore={workspace.restoreRecovery} onDiscard={workspace.discardRecovery} />
+      <TextInputDialog open={copyName !== null} title="另存项目" label="新项目名称" initialValue={copyName ?? ""}
+        confirmLabel="保存副本" onCancel={() => setCopyName(null)} onConfirm={name => {
+          flushSync(() => setCopyName(null));
+          workspace.changeLibrary(() => handleSaveProject(true, name));
+        }} />
+      <RecoveryPrompt record={workspace.recovery} count={workspace.recoveryCount} onRestore={workspace.restoreRecovery} onDiscard={workspace.discardRecovery} />
 
       {workspaceView === "library" && (
         <ProjectLibraryView
@@ -1113,7 +1179,7 @@ function App({ workspace, initialTab }) {
           onHistory={openVersionHistory}
           onDuplicate={projectLibrary.duplicateProject}
           onRename={projectLibrary.renameProject}
-          onTrash={(projectId) => window.confirm("确定将此项目移入回收站吗？") && projectLibrary.trashProject(projectId)}
+          onTrash={requestRemoval}
           onRestore={projectLibrary.restoreTrash}
           onDeleteForever={(projectId) => window.confirm("永久删除后无法恢复，确定继续吗？") && projectLibrary.deleteForever(projectId)}
         />
@@ -1127,7 +1193,7 @@ function App({ workspace, initialTab }) {
           error={projectLibrary.error}
           onBack={() => setWorkspaceView("design")}
           onOpenLibrary={openProjectCenter}
-          onRestore={(versionId) => window.confirm("恢复后当前项目会切换到所选版本，确定继续吗？") && projectLibrary.restoreVersion(projectLibrary.historyProjectId, versionId, false)}
+          onRestore={requestRestore}
           onRestoreAsNew={(versionId) => projectLibrary.restoreVersion(projectLibrary.historyProjectId, versionId, true)}
           onTogglePin={(version) => projectLibrary.toggleVersionPin(projectLibrary.historyProjectId, version)}
           onDelete={(versionId) => window.confirm("确定删除这个历史版本吗？") && projectLibrary.deleteVersion(projectLibrary.historyProjectId, versionId)}
@@ -1194,11 +1260,7 @@ function App({ workspace, initialTab }) {
             desktopApi={desktopApi}
             lastOutputFolder={lastOutputFolder}
             desktopMessage={desktopMessage}
-            onDeleteProject={(projectId) => {
-              if (!projectLibrary.available) return deleteProject(projectId);
-              if (window.confirm("确定将此项目移入回收站吗？")) return projectLibrary.trashProject(projectId);
-              return null;
-            }}
+            onDeleteProject={requestRemoval}
             onOpenBox={() => switchStep("box")}
             onLoadSampleProject={loadSampleProject}
             onExportProjectFolder={exportProjectFolder}

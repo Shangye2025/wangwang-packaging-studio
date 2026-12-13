@@ -17,6 +17,7 @@ export function deriveWorkflowStatuses({
   assistantResult,
   aiResult,
   isDirty,
+  projectState,
 }) {
   const printCount = countAssigned(textures);
   const craftCount = countAssigned(craftLayers);
@@ -26,7 +27,7 @@ export function deriveWorkflowStatuses({
   return {
     project: isDirty
       ? { state: "warning", label: "未保存", issues: ["当前修改尚未保存"] }
-      : { state: "complete", label: "已保存", issues: [] },
+      : { state: projectState ? "idle" : "complete", label: projectState || "已保存", issues: [] },
     box: dimensionsValid
       ? { state: "complete", label: "尺寸有效", issues: [] }
       : { state: "warning", label: "尺寸异常", issues: ["长、宽、高必须大于 0"] },

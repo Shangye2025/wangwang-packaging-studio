@@ -32,7 +32,7 @@ export function useProjectController({
   pngExportOptions,
   assetPath,
   projectHistory,
-  tabId, openTab,
+  tabId, openTab, sourceIdentity,
   pushToast,
   projectName, setProjectName,
   boxType,
@@ -147,25 +147,28 @@ export function useProjectController({
     };
   }
 
-  function beginProjectSave(forceNew = false) {
+  function beginProjectSave(forceNew = false, copyName) {
     const session = sessionRef.current;
     const isCurrent = () => session === sessionRef.current && revision === latestRevision.current;
+    const snapshot = createProjectSnapshot(forceNew ? crypto.randomUUID() : undefined);
+    if (forceNew && copyName?.trim()) snapshot.name = copyName.trim();
     return {
-      snapshot: createProjectSnapshot(forceNew ? crypto.randomUUID() : undefined),
+      snapshot,
       isCurrent,
       finish(projectId) {
         if (session !== sessionRef.current) return;
         setActiveProjectId(projectId);
         if (isCurrent()) {
+          setProjectName(snapshot.name);
           setIsDirty(false);
-          clearCurrentRecovery();
+          clearCurrentRecovery()?.catch(error => pushToast(`项目已保存，清理旧草稿失败：${error.message}`, "error"));
         }
       },
     };
   }
 
   function currentRecoveryRecord() {
-    return { ...createRecoveryRecord(createProjectSnapshot()), activeProjectId };
+    return { ...createRecoveryRecord(createProjectSnapshot()), activeProjectId, identity: sourceIdentity };
   }
 
   function persistBrowserProjects(nextProjects) {
@@ -179,8 +182,8 @@ export function useProjectController({
     }
   }
 
-  function saveProject(forceNew = false) {
-    const { snapshot, finish } = beginProjectSave(forceNew);
+  function saveProject(forceNew = false, copyName) {
+    const { snapshot, finish } = beginProjectSave(forceNew, copyName);
     const remaining = readProjects().filter((project) => project.id !== snapshot.id);
     if (!persistBrowserProjects([snapshot, ...remaining])) return null;
     finish(snapshot.id);

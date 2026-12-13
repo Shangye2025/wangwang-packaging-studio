@@ -192,7 +192,7 @@ export function ProjectToolbar({
           >⋯</button>
           {moreMenuOpen && (
             <div className="more-menu-list">
-              <button type="button" onClick={() => { setMoreMenuOpen(false); onSaveProjectAs(); }}>另存项目</button>
+              <button type="button" title="另存项目（Ctrl+Shift+S）" aria-keyshortcuts="Control+Shift+S Meta+Shift+S" onClick={() => { setMoreMenuOpen(false); onSaveProjectAs(); }}>另存项目</button>
               <button type="button" onClick={() => { setMoreMenuOpen(false); onLoadSampleProject(); }}>载入示例包装</button>
               <button type="button" onClick={() => { setMoreMenuOpen(false); onOpenHelp(); }}>帮助与快捷键</button>
             </div>

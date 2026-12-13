@@ -54,11 +54,11 @@ export function useProjectLibrary({
     run("正在读取项目", refresh).catch(() => {});
   }, [api, refresh, run]);
 
-  async function saveCurrent(forceNew = false, source = "manual") {
+  async function saveCurrent(forceNew = false, source = "manual", copyName) {
     if (!api) return null;
     if (saveInFlightRef.current) return saveInFlightRef.current;
     const saveTask = run(source === "autosave" ? "正在自动保存" : "正在保存", async () => {
-      const draft = beginProjectSave(forceNew);
+      const draft = beginProjectSave(forceNew, copyName);
       let thumbnailDataUrl = null;
       try {
         const preview = await previewApi?.capturePng?.({ ...pngExportOptions, width: 640, height: 420, download: false });
@@ -72,7 +72,7 @@ export function useProjectLibrary({
         thumbnailDataUrl,
       }));
       draft.finish(saved.project.id);
-      await refresh();
+      await refresh().catch(() => pushToast("项目已写入，请在项目中心刷新列表", "error"));
       if (forceNew) pushToast("已另存为新项目");
       else if (source === "manual") pushToast("项目已保存到软件内");
       return draft.isCurrent() ? saved.project : null;

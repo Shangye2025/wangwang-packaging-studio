@@ -32,7 +32,7 @@ try {
   await length.fill("456");
   await length.press("Escape");
   assert.equal(await length.inputValue(), original);
-  assert.equal(await page.locator(".titlebar-status").innerText(), "已保存");
+  assert.equal(await page.locator(".titlebar-status").innerText(), "新项目", "cancelling a draft keeps the untitled project pristine");
   await length.fill("35.5");
   await length.press("Enter");
   assert.equal(await length.inputValue(), "35.5");
