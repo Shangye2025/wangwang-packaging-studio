@@ -5,6 +5,18 @@ import "./release-notes.css";
 // Keep the published tag and its user-facing changes together, newest first.
 const releasesByDate = [
   {
+    date: "2026-12-13",
+    versions: [{
+      tag: "印前与编辑器更新",
+      changes: [
+        "单独导出时可选择纯图案、带刀线对位或独立刀模。程序从原图生成四色稿，导出前标出低分辨率、出血与文字位置风险。",
+        "分屏点选联动，箭头提示文字朝向。批量导图时先核对面名，拖动可吸附，常用变换支持撤销和重做。",
+        "可调插舌、纸厚与灯光。当前 3D 视角可导出长边 3840 像素的棚拍或透明 PNG。",
+        "支持保存单文件便携工程，重开保留开合位置和镜头。可重新关联旧项目的原图，并恢复未保存标签。",
+      ],
+    }],
+  },
+  {
     date: "2026-12-06",
     versions: [
       {
