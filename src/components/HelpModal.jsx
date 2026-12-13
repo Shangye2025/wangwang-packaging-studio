@@ -84,11 +84,12 @@ export function HelpModal({ onClose }) {
           <section className="help-section">
             <div className="help-section-title"><span>07</span><h3>快捷键</h3></div>
             <div className="help-shortcuts">
+              {window.packagingStudioDesktop && <p><span><kbd>Ctrl</kbd><i>+</i><kbd>N</kbd> / <kbd>W</kbd></span><em>新建项目 / 关闭当前项目标签</em></p>}
               <p><span><kbd>Ctrl</kbd><i>+</i><kbd>O</kbd></span><em>打开可编辑源文件 ZIP 或项目 JSON</em></p>
               <p><span><kbd>Ctrl</kbd><i>+</i><kbd>S</kbd></span><em>保存当前项目</em></p>
               <p><span><kbd>Ctrl</kbd><i>+</i><kbd>Shift</kbd><i>+</i><kbd>S</kbd></span><em>另存为独立副本</em></p>
               <p><span><kbd>Ctrl</kbd><i>+</i><kbd>Z</kbd></span><em>撤销上一步项目修改</em></p>
-              <p><span><kbd>Ctrl</kbd><i>+</i><kbd>Shift</kbd><i>+</i><kbd>Z</kbd></span><em>重做已撤销的修改</em></p>
+              <p><span><kbd>Ctrl</kbd><i>+</i><kbd>Y</kbd></span><em>重做已撤销的修改，也可按 Ctrl+Shift+Z</em></p>
               <p><span><kbd>Ctrl</kbd><i>+</i><kbd>Shift</kbd><i>+</i><kbd>E</kbd></span><em>打开导出设置</em></p>
               <p><span><kbd>?</kbd></span><em>打开帮助</em></p>
               <p><span><kbd>Esc</kbd></span><em>关闭菜单或弹窗</em></p>

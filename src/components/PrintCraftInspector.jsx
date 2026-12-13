@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FaceGrid } from "./FaceGrid.jsx";
+import { FaceGrid, fileDrop } from "./FaceGrid.jsx";
 import { InspectorSection } from "./InspectorSection.jsx";
 import { artworkBounds, fillToBleed } from "../domain/artwork-placement.js";
 import "./artwork-editor.css";
@@ -43,7 +43,7 @@ function CraftPreviewComparison({ printLayer, craftLayer }) {
 export function PrintCraftInspector({
   activeLayerMode, faces, textures, craftLayers, selectedFaceId, selectedFace,
   selectedLayer, renderSettings, onSelectFace, onMultiUpload, onQuickFillAllFaces, onImportSheet, sheetImportBusy, onLayerPointerDown,
-  onLayerPointerMove, onLayerPointerEnd, onAssignPrint, onAssignCraft,
+  onLayerPointerMove, onLayerPointerEnd, onAssignPrint, onAssignCraft, onDropFace,
   onCreateCraftPreset, onOpenCraftMaskEditor, onOpenPrintEditor, onUpdateLayer,
   onClearLayer, onRenderSettingChange, faceSize, bleedMm, snapGuides, printCheck,
 }) {
@@ -74,7 +74,7 @@ export function PrintCraftInspector({
       )}
 
       <InspectorSection id={`${activeLayerMode}-faces`} title="包装面" summary={`${assignedCount}/6 已设置`}>
-        <FaceGrid faces={faces} textures={textures} craftLayers={craftLayers} selectedFaceId={selectedFaceId} activeLayerMode={activeLayerMode} onSelectFace={onSelectFace} />
+        <FaceGrid faces={faces} textures={textures} craftLayers={craftLayers} selectedFaceId={selectedFaceId} activeLayerMode={activeLayerMode} onSelectFace={onSelectFace} onDropFace={onDropFace}/>
       </InspectorSection>
 
       <InspectorSection id={`${activeLayerMode}-artwork`} title="图片与蒙版" summary={`${selectedFace.label} · ${selectedLayer ? "已载入" : "待上传"}`}>
@@ -86,9 +86,9 @@ export function PrintCraftInspector({
         )}
         {!isCraft && (
           <div className="print-quick-import-grid">
-            <label className="upload-drop">
+            <label className="upload-drop" {...fileDrop(onMultiUpload)}>
               <strong>批量上传六面印刷图</strong>
-              <span>支持 PNG / JPG / TIFF / PSD / PDF 首页，按文件名自动匹配</span>
+              <span>最多 6 张，按文件名匹配后核对。也可把图片拖到上方包装面</span>
               <input type="file" accept="image/*,.pdf,application/pdf,.tif,.tiff,.psd" multiple onChange={(event) => { onMultiUpload(event.target.files); event.target.value = ""; }} />
             </label>
             <label className="upload-drop quick-fill-drop">

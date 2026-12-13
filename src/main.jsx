@@ -30,6 +30,8 @@ import { computeDimensionTriple, defaultTemplateForBoxType, getDielineTemplate, 
 import { snapArtwork } from "./domain/artwork-placement.js";
 import { applyThemeToDocument, getThemeById, readSavedThemeId } from "./domain/themes.js";
 import { captureOriginal, referencedOriginals, restoreOriginals } from "./utils/source-assets.js";
+import { planAssignments } from "./domain/face-assignment.js";
+import { FaceImportDialog } from "./components/FaceImportDialog.jsx";
 import { DEFAULT_EXPORT_COLOR, normalizeExportColorSettings } from "./utils/color-profile.js";
 import { AI_TASK_STORAGE_KEY, restoreAiTaskHistory } from "./domain/ai-task-history.js";
 import { useProjectHistory } from "./hooks/useProjectHistory.js";
@@ -49,7 +51,6 @@ import {
   boxTypes,
   createCraftMaskDataUrl,
   createCraftPresetDataUrl,
-  faceNameAliases,
   faces,
   fileToDataUrl,
   normalizeCraftLayers,
@@ -79,6 +80,7 @@ function App({ workspace, initialTab }) {
   useEffect(()=>releaseArtworkCache,[]);
   const previousUi = initialTab.ui || {};
   const assetReads = useRef(0);
+  const [facePlan, setFacePlan] = useState(null);
   const dragRef = useRef(null);
   const [snapGuides, setSnapGuides] = useState(null);
   const [projectName, setProjectName] = useState("未命名包装");
@@ -250,7 +252,7 @@ function App({ workspace, initialTab }) {
     available: projectLibrary.available,
     activeProjectId,
     isDirty,
-    projectBusy: projectLibrary.busy || workspace.pending || copyName !== null || sheetImportBusy || sheetImport || maskEditor,
+    projectBusy: projectLibrary.busy || workspace.pending || copyName !== null || sheetImportBusy || sheetImport || maskEditor || facePlan,
     aiBusy,
     exportBusy,
     saveCurrent: projectLibrary.saveCurrent,
@@ -346,11 +348,20 @@ function App({ workspace, initialTab }) {
         return;
       }
       if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) {
+        if ((event.ctrlKey || event.metaKey) && /^(s|o|n|w)$/i.test(event.key)) event.preventDefault();
         if (event.key === "Escape") setHelpOpen(false);
         return;
       }
       const key = event.key.toLowerCase();
-      const isTyping = event.target?.matches('textarea, select, input:not([type="range"]):not([type="checkbox"]), [contenteditable="true"]');
+      const isTyping = event.target?.matches?.('textarea, select, input:not([type="range"]):not([type="checkbox"]), [contenteditable="true"]');
+      if (desktopApi && (event.ctrlKey || event.metaKey) && !event.shiftKey && (key === "n" || key === "w")) {
+        event.preventDefault();
+        if (event.repeat) return;
+        if (isTyping) flushSync(() => event.target.blur());
+        if (key === "n") workspace.newTab();
+        else workspace.close(initialTab.id);
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && key === "o") {
         event.preventDefault();
         if (event.repeat) return;
@@ -474,11 +485,13 @@ function App({ workspace, initialTab }) {
   }
 
   function undoProject() {
+    if (assetReads.current || dragRef.current) return;
     const entry = projectHistory.undo();
     if (entry) pushToast(`已撤销：${entry.label}`);
   }
 
   function redoProject() {
+    if (assetReads.current || dragRef.current) return;
     const entry = projectHistory.redo();
     if (entry) pushToast(`已重做：${entry.label}`);
   }
@@ -637,6 +650,7 @@ function App({ workspace, initialTab }) {
 
   async function quickFillAllFaces(file) {
     if (!file) return;
+    if (assetReads.current || sheetImportBusy) return pushToast("请先完成当前导入。","busy");
     assetReads.current++;
     try {
       let decoded;
@@ -680,6 +694,7 @@ function App({ workspace, initialTab }) {
   // 一键导入整张展开图: decode (JPG / PNG / TIFF / PSD / PDF) then open the dieline alignment dialog.
   async function uploadSheetArtwork(file) {
     if (!file) return;
+    if (assetReads.current || sheetImportBusy) return pushToast("请先完成当前导入。","busy");
     setSheetImportBusy(true);
     pushToast("正在解析展开图，请稍候...", "busy");
     try {
@@ -806,59 +821,59 @@ function App({ workspace, initialTab }) {
     markDirty();
   }
 
-  function inferFaceFromFileName(fileName = "") {
-    const normalized = fileName.toLowerCase().replace(/\.[^.]+$/, "");
-    for (const face of faces) {
-      if (faceNameAliases[face.id].some((alias) => normalized.includes(alias))) {
-        return face.id;
-      }
-    }
-    return null;
+  function faceArtwork(file, decoded, previous) {
+    return {
+      name:file.name, url:decoded.url, ...decoded.source,
+      rotation:previous?.rotation || 0,
+      ...(sheetArtworkUrl && previous?.lidSkirt ? {lidSkirt:previous.lidSkirt} : {}),
+      ...(sheetArtworkUrl && previous?.sheetSourceDpi ? {sheetSourceDpi:previous.sheetSourceDpi} : {}),
+      flipX:previous?.flipX || false, flipY:previous?.flipY || false, fit:previous?.fit || "cover",
+      scale:previous?.scale || 1, offsetX:previous?.offsetX || 0, offsetY:previous?.offsetY || 0,
+      pixelWidth:decoded.pixelWidth, pixelHeight:decoded.pixelHeight,
+    };
   }
 
-  async function assignFileToFace(faceId, file) {
-    if (!file) return;
+  async function importFaces(rows, progress) {
+    if (assetReads.current || sheetImportBusy) throw new Error("正在载入图片，请稍后重试。");
     assetReads.current++;
     try {
-      let decoded;
-      try {
-        decoded = await decodeWithOriginal(file);
-      } catch (error) {
-        pushToast(error.message || "图片解析失败", "error");
-        return;
+      const decoded = [];
+      for (const {file} of rows) {
+        progress?.(decoded.length + 1);
+        try {
+          decoded.push(await decodeWithOriginal(file));
+        } catch (error) {
+          throw new Error(file.name + " 读取失败，原有贴图已保留。" + (error.message || "请检查图片格式。"));
+        }
       }
-      projectHistory.checkpoint("印刷图");
-      rememberOriginal(decoded.original);
-      setTextures((current) => ({
-        ...current,
-        [faceId]: {
-          name: file.name,
-          url: decoded.url,
-          ...decoded.source,
-          rotation: current[faceId]?.rotation || 0,
-          ...(sheetArtworkUrl && current[faceId]?.lidSkirt ? { lidSkirt: current[faceId].lidSkirt } : {}),
-          ...(sheetArtworkUrl && current[faceId]?.sheetSourceDpi ? { sheetSourceDpi: current[faceId].sheetSourceDpi } : {}),
-          flipX: current[faceId]?.flipX || false,
-          flipY: current[faceId]?.flipY || false,
-          fit: current[faceId]?.fit || "cover",
-          scale: current[faceId]?.scale || 1,
-          offsetX: current[faceId]?.offsetX || 0,
-          offsetY: current[faceId]?.offsetY || 0,
-          pixelWidth: decoded.pixelWidth,
-          pixelHeight: decoded.pixelHeight,
-        },
-      }));
+      projectHistory.checkpoint(rows.length > 1 ? "批量导入印刷图" : "印刷图");
+      for (const item of decoded) rememberOriginal(item.original);
+      setTextures(current => {
+        const next = {...current};
+        rows.forEach(({faceId,file},index) => {
+          next[faceId] = faceArtwork(file, decoded[index], current[faceId]);
+        });
+        return next;
+      });
+      setSelectedFaceId(rows[0].faceId);
       markDirty();
-      if (decoded.convertedFrom) {
-        pushToast(`已自动解码 ${decoded.convertedFrom} 并载入到${faces.find((f) => f.id === faceId)?.label || "目标面"}`);
+      if (rows.length > 1) {
+        pushToast("已更新 " + rows.length + " 个面，可按 Ctrl+Z 整批撤销。");
+      } else if (decoded[0].convertedFrom) {
+        pushToast("已自动解码 " + decoded[0].convertedFrom + " 并载入到" + faces.find(f=>f.id===rows[0].faceId).label);
       }
     } finally {
       assetReads.current--;
     }
   }
 
+  function assignFileToFace(faceId, file) {
+    if (file) return importFaces([{faceId,file}]).catch(error=>pushToast(error.message,"error"));
+  }
+
   async function assignCraftToFace(faceId, file) {
     if (!file) return;
+    if (assetReads.current || sheetImportBusy) return pushToast("请先完成当前导入。","busy");
     assetReads.current++;
     try {
       let decoded;
@@ -868,10 +883,10 @@ function App({ workspace, initialTab }) {
         pushToast(error.message || "工艺图解析失败", "error");
         return;
       }
-      projectHistory.checkpoint("工艺蒙版");
       let url;
       try {
         url = await createCraftMaskDataUrl(decoded.url);
+        projectHistory.checkpoint("工艺蒙版");
         rememberOriginal(decoded.original);
       } catch (error) {
         setDesktopMessage(`工艺蒙版转换失败：${error.message}`);
@@ -1024,23 +1039,31 @@ function App({ workspace, initialTab }) {
   }
 
   function handleMultiUpload(files) {
-    const remainingFaces = new Set(faces.map((face) => face.id));
-    const pendingFiles = Array.from(files).slice(0, faces.length);
-    pendingFiles.forEach((file) => {
-      const matchedFaceId = inferFaceFromFileName(file.name);
-      if (matchedFaceId && remainingFaces.has(matchedFaceId)) {
-        assignFileToFace(matchedFaceId, file);
-        remainingFaces.delete(matchedFaceId);
-      }
-    });
-    pendingFiles.forEach((file) => {
-      const matchedFaceId = inferFaceFromFileName(file.name);
-      if (matchedFaceId) return;
-      const nextFaceId = remainingFaces.values().next().value;
-      if (!nextFaceId) return;
-      assignFileToFace(nextFaceId, file);
-      remainingFaces.delete(nextFaceId);
-    });
+    if (!files?.length) return;
+    if (assetReads.current || sheetImportBusy || facePlan) {
+      pushToast("请先完成当前导入。","busy");
+      return;
+    }
+    try {
+      setFacePlan(planAssignments(files,textures));
+    } catch (error) {
+      pushToast(error.message,"error");
+    }
+  }
+
+  function dropOnFace(faceId, files) {
+    if (!files?.length) return;
+    if (activeLayerMode !== "craft") {
+      if (files.length > 1) handleMultiUpload(files);
+      else assignFileToFace(faceId,files[0]);
+      return;
+    }
+    if (!textures[faceId]?.url || files.length !== 1) {
+      pushToast("请在有印刷底图的包装面上放入一张工艺蒙版。","error");
+      return;
+    }
+    setSelectedFaceId(faceId);
+    assignCraftToFace(faceId,files[0]);
   }
 
   // Park only project data and editor state; each active tab owns one 3D renderer.
@@ -1080,7 +1103,7 @@ function App({ workspace, initialTab }) {
     discard: projectController.discardChangesOnClose,
     flushRecovery: projectController.flushRecovery,
     get busy() {
-      return Boolean(assetReads.current || exportBusy || aiBusy || sheetImportBusy || sheetImport || maskEditor || copyName !== null ||
+      return Boolean(assetReads.current || exportBusy || aiBusy || sheetImportBusy || sheetImport || facePlan || maskEditor || copyName !== null ||
         autosave.saving || (projectLibrary.busy && !["正在读取项目","正在打开项目","正在恢复版本"].includes(projectLibrary.busy)));
     },
     showDesign: () => setWorkspaceView("design"),
@@ -1191,6 +1214,7 @@ function App({ workspace, initialTab }) {
         onExportDielineDxf={() => runExportAction(exportDielineDxf, "导出 CAD 刀模 DXF")}
         onExportAiPromptPack={() => runExportAction(exportAiPromptPack, "导出 AI 提示词")}
       />
+      {facePlan && <FaceImportDialog plan={facePlan} textures={textures} onApply={importFaces} onClose={()=>setFacePlan(null)}/>}
       <TextInputDialog open={copyName !== null} title="另存项目" label="新项目名称" initialValue={copyName ?? ""}
         confirmLabel="保存副本" onCancel={() => setCopyName(null)} onConfirm={name => {
           flushSync(() => setCopyName(null));
@@ -1395,6 +1419,7 @@ function App({ workspace, initialTab }) {
             renderSettings={renderSettings}
             onSelectFace={setSelectedFaceId}
             onMultiUpload={handleMultiUpload}
+            onDropFace={dropOnFace}
             onQuickFillAllFaces={quickFillAllFaces}
             onImportSheet={uploadSheetArtwork}
             sheetImportBusy={sheetImportBusy}

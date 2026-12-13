@@ -6,6 +6,7 @@ import path from "node:path";
 import electronExe from "electron";
 import {confirmPressReview} from "./press_review_helper.mjs";
 import {verifyPortable} from "./verify_portable_helper.mjs";
+import {verifyBatch} from "./verify_batch_helper.mjs";
 import { _electron as electron } from "playwright-core";
 
 const out = path.resolve(process.argv[2] || "test-downloads/studio-flow");
@@ -160,6 +161,7 @@ try {
   await fs.writeFile(art,bytes,{flag:"wx"});
   report.source = {pixels:[2700,1800],bytes:bytes.length,sha256:hash(bytes)};
   await step("印刷图");
+  if (process.env.FLOW_BATCH) await verifyBatch({page,button,screenshot,pass,name});
   await page.locator(".quick-fill-drop input").setInputFiles(art);
   await page.locator(".placement-preview").waitFor();
   await button("旋转 90°").click();
