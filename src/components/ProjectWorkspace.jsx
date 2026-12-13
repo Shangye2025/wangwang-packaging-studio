@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRecoveryRecord, parseProjectDocument } from "../domain/project-document.js";
+import { portableProject } from "../utils/project-assets.js";
 import "./project-tabs.css";
 
 function emptyTab() {
@@ -111,6 +112,13 @@ export function ProjectWorkspace({Editor}) {
       if (existing.id !== active.id) commit(tabs, existing.id);
       editorRef.current?.showDesign?.();
       return existing.id;
+    }
+    if (project) {
+      const portable = await portableProject(project, desktop);
+      project = portable.project;
+      if (portable.relinked) {
+        options = {...options, dirty:true, ui:{...options.ui, desktopMessage:"原图已关联。请核对画面后保存为便携工程。"}};
+      }
     }
     const tab = {...emptyTab(), project, projectId, identity, blank: !project,
       dirty: Boolean(options.dirty), name: project?.name || "未命名包装", ui: options.ui, history: options.history};

@@ -8,6 +8,7 @@ const aiProviders = require("./ai-providers/index.cjs");
 const { outlinePdf, getPressEngineStatus } = require("./pdf-outlines.cjs");
 const { createProjectLibrary } = require("./project-library.cjs");
 const { createRecoveryStore } = require("./recovery-store.cjs");
+const transfer = require("./project-transfer.cjs");
 require("./export-monitor.cjs").registerExportMonitor({ app, ipcMain, shell });
 
 // Green/portable mode: when packaged and a `portable.mode` marker or `data/` folder
@@ -123,13 +124,12 @@ function createProjectReadme(project) {
     `导出时间：${new Date().toLocaleString("zh-CN", { hour12: false })}`,
     "",
     "文件说明：",
-    "- project.json：项目数据，请用本软件的“打开项目文件夹”功能打开。",
+    "- project.json：已内嵌贴图与原始素材，可单独复制到另一台电脑，使用本软件的“打开”功能载入。",
     "- preview.png：当前项目预览图，可直接发给客户查看。",
-    "- assets/print：六面印刷图素材。",
-    "- assets/craft：工艺 mask 素材。",
+    "- assets/print、assets/craft：印刷与工艺图的独立副本，修改副本不会改动工程。",
     "",
     "建议：",
-    "- 需要继续修改时，请在本软件中使用“打开项目文件夹”打开整个文件夹。",
+    "- 如需替换素材，请在本软件里重新导入对应图片并保存。",
     "- 需要给客户看图时，优先发送 preview.png 或导出的 PNG 效果图。",
     "- 需要 3D 展示时，请导出 GLB，并使用 Windows 3D Viewer、Blender 或在线 glTF Viewer 打开。",
     "",
@@ -137,34 +137,17 @@ function createProjectReadme(project) {
 }
 
 async function writeLayerAssets(project, folderPath, groupKey, folderName) {
-  const nextLayers = {};
   const assetsDir = path.join(folderPath, "assets", folderName);
   await fs.mkdir(assetsDir, { recursive: true });
 
   for (const faceId of faceIds) {
     const layer = project?.[groupKey]?.[faceId] || null;
-    if (!layer?.url) {
-      nextLayers[faceId] = null;
-      continue;
-    }
-
-    if (!String(layer.url).startsWith("data:")) {
-      nextLayers[faceId] = layer;
-      continue;
-    }
+    if (!layer?.url) continue;
 
     const ext = extensionFromDataUrl(layer.url);
     const fileName = `${faceId}.${ext}`;
     await fs.writeFile(path.join(assetsDir, fileName), dataUrlToBuffer(layer.url));
-    nextLayers[faceId] = {
-      ...layer,
-      sourceName: layer.name,
-      name: layer.name || fileName,
-      url: path.posix.join("assets", folderName, fileName),
-    };
   }
-
-  return nextLayers;
 }
 
 async function writePreviewImage(project, folderPath) {
@@ -174,40 +157,12 @@ async function writePreviewImage(project, folderPath) {
   return "preview.png";
 }
 
-async function hydrateLayerUrls(layers = {}, folderPath, embedAssets = false) {
-  const nextLayers = {};
-  const missingAssets = [];
-  for (const faceId of faceIds) {
-    const layer = layers[faceId] || null;
-    if (!layer?.url || /^(data:|file:|https?:)/.test(layer.url) ||
-      (embedAssets && !/^(?:\.\/)?assets[\\/](print|craft)[\\/]/i.test(layer.url))) {
-      nextLayers[faceId] = layer;
-      continue;
-    }
-    const assetPath = path.resolve(folderPath, layer.url);
-    let embedded;
-    try {
-      if (embedAssets) {
-        const inside = path.relative(await fs.realpath(folderPath), await fs.realpath(assetPath));
-        if (inside === ".." || inside.startsWith(".." + path.sep) || path.isAbsolute(inside)) {
-          throw new Error("invalid asset path");
-        }
-        const bytes = await fs.readFile(assetPath);
-        const extension = path.extname(assetPath).toLowerCase();
-        const mime = ({".jpg":"image/jpeg", ".jpeg":"image/jpeg", ".svg":"image/svg+xml", ".png":"image/png",
-          ".webp":"image/webp", ".gif":"image/gif", ".bmp":"image/bmp", ".avif":"image/avif"})[extension] || "application/octet-stream";
-        embedded = "data:" + mime + ";base64," + bytes.toString("base64");
-      } else await fs.access(assetPath);
-    } catch {
-      if (embedAssets) throw new Error("找不到项目素材：" + layer.url + "。请把项目 JSON 与完整 assets 文件夹放在一起。");
-      missingAssets.push(layer.url);
-    }
-    nextLayers[faceId] = {
-      ...layer,
-      url: embedded || pathToFileURL(assetPath).toString(),
-    };
-  }
-  return { layers: nextLayers, missingAssets };
+async function loadProject(filePath) {
+  const readerPath = app.isPackaged ? "../dist/project-reader.js" : "../src/utils/open-project-file.js";
+  const { readEditableProjectFile } = await import(pathToFileURL(path.join(__dirname, readerPath)).href);
+  return readEditableProjectFile(await fsSync.openAsBlob(filePath), filePath, {
+    resolveFolderAssets: project => transfer.embedFolderAssets(project, path.dirname(filePath)),
+  });
 }
 
 function createMainWindow() {
@@ -321,6 +276,9 @@ registerProjectLibraryHandler("project-library:restore-version", (library, proje
 ipcMain.handle("print:outline-pdf", (_event, bytes) => outlinePdf(bytes));
 ipcMain.handle("print:engine-status", () => getPressEngineStatus());
 
+ipcMain.handle("project:sample", (_event, name) =>
+  transfer.readSample(path.join(app.getAppPath(), isDev ? "public" : "dist"), name));
+ipcMain.handle("project:relink", (_event, names) => transfer.relinkAssets(dialog, names));
 ipcMain.handle("project:save-file", async (_event, project) => {
   const defaultName = `${safeFileName(project?.project?.name || project?.name)}.json`;
   const result = await dialog.showSaveDialog({
@@ -333,7 +291,7 @@ ipcMain.handle("project:save-file", async (_event, project) => {
     return { canceled: true };
   }
 
-  await fs.writeFile(result.filePath, JSON.stringify(project, null, 2), "utf8");
+  await transfer.writeProject(result.filePath, project);
   return { canceled: false, filePath: result.filePath };
 });
 
@@ -348,21 +306,25 @@ ipcMain.handle("project:save-folder", async (_event, project) => {
     return { canceled: true };
   }
 
-  const folderPath = result.filePaths[0];
+  let folderPath = result.filePaths[0];
   try {
+    transfer.checkEmbedded(project);
     await fs.mkdir(folderPath, { recursive: true });
+    if ((await fs.readdir(folderPath)).length) {
+      folderPath = await fs.mkdtemp(path.join(folderPath, safeFileName(project.name) + "-"));
+    }
+    await writeLayerAssets(project, folderPath, "textures", "print");
+    await writeLayerAssets(project, folderPath, "craftLayers", "craft");
     const folderProject = {
       ...project,
       fileFormat: "packaging-studio-project-folder",
-      fileFormatVersion: 1,
+      fileFormatVersion: 2,
       savedAt: new Date().toISOString(),
-      textures: await writeLayerAssets(project, folderPath, "textures", "print"),
-      craftLayers: await writeLayerAssets(project, folderPath, "craftLayers", "craft"),
     };
     const previewPath = await writePreviewImage(project, folderPath);
     delete folderProject.previewPng;
     if (previewPath) folderProject.previewPath = previewPath;
-    await fs.writeFile(path.join(folderPath, "project.json"), JSON.stringify(folderProject, null, 2), "utf8");
+    await transfer.writeProject(path.join(folderPath, "project.json"), folderProject);
     await fs.writeFile(path.join(folderPath, "README.txt"), createProjectReadme(folderProject), "utf8");
     return { canceled: false, folderPath, previewPath: previewPath ? path.join(folderPath, previewPath) : null };
   } catch (error) {
@@ -387,17 +349,7 @@ ipcMain.handle("project:open-file", async () => {
 
   const filePath = result.filePaths[0];
   try {
-    const readerPath = app.isPackaged ? "../dist/project-reader.js" : "../src/utils/open-project-file.js";
-    const { readEditableProjectFile } = await import(pathToFileURL(path.join(__dirname, readerPath)).href);
-    const blob = await fsSync.openAsBlob(filePath);
-    const folder = path.dirname(filePath);
-    const project = await readEditableProjectFile(blob, filePath, {
-      resolveFolderAssets: async data => ({
-        ...data,
-        textures: (await hydrateLayerUrls(data.textures, folder, true)).layers,
-        craftLayers: (await hydrateLayerUrls(data.craftLayers, folder, true)).layers,
-      }),
-    });
+    const project = await loadProject(filePath);
     return { canceled: false, filePath, project };
   } catch (error) {
     return { canceled: false, filePath, error: error.message };
@@ -416,20 +368,8 @@ ipcMain.handle("project:open-folder", async () => {
 
   const folderPath = result.filePaths[0];
   try {
-    const raw = await fs.readFile(path.join(folderPath, "project.json"), "utf8");
-    const project = JSON.parse(raw);
-    const textures = await hydrateLayerUrls(project.textures, folderPath);
-    const craftLayers = await hydrateLayerUrls(project.craftLayers, folderPath);
-    return {
-      canceled: false,
-      folderPath,
-      missingAssets: [...textures.missingAssets, ...craftLayers.missingAssets],
-      project: {
-        ...project,
-        textures: textures.layers,
-        craftLayers: craftLayers.layers,
-      },
-    };
+    const document = await loadProject(path.join(folderPath, "project.json"));
+    return {canceled:false, folderPath, project:document.project};
   } catch (error) {
     return { canceled: false, folderPath, error: error.message };
   }

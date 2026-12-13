@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld("packagingStudioDesktop", {
   openProjectFile: () => ipcRenderer.invoke("project:open-file"),
   saveProjectFolder: (project) => ipcRenderer.invoke("project:save-folder", project),
   openProjectFolder: () => ipcRenderer.invoke("project:open-folder"),
+  readBundledSample: name => ipcRenderer.invoke("project:sample", name),
+  relinkProjectAssets: names => ipcRenderer.invoke("project:relink", names),
   readRecovery: tabId => ipcRenderer.invoke("project:recovery-read", tabId),
   writeRecovery: (record, tabId) => ipcRenderer.invoke("project:recovery-write", record, tabId),
   clearRecovery: tabId => ipcRenderer.invoke("project:recovery-clear", tabId),

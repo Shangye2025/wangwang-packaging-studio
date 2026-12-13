@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import electronExe from "electron";
 import {confirmPressReview} from "./press_review_helper.mjs";
+import {verifyPortable} from "./verify_portable_helper.mjs";
 import { _electron as electron } from "playwright-core";
 
 const out = path.resolve(process.argv[2] || "test-downloads/studio-flow");
@@ -295,6 +296,7 @@ try {
   await page.getByRole("radio",{name:"独立刀模"}).click();
   await exportFile(()=>button(/导出 1:1 纯矢量刀模 PDF/).click());
   pass("registration proof and die-only PDF exported separately");
+  const archive=process.env.FLOW_PORTABLE && await exportFile(()=>button("导出可编辑源文件 ZIP").click());
   await page.keyboard.press("Control+Shift+s");
   await field("新项目名称").fill("试印副本");
   await button("保存副本").click();
@@ -303,6 +305,7 @@ try {
   const savedNames=await page.evaluate(async()=> (await window.packagingStudioDesktop.projectLibrary.list()).data.map(item=>item.name));
   assert.deepEqual(savedNames.sort(),[name,"试印副本"].sort());
   pass("save as creates a separate named project");
+  if(archive) await verifyPortable({app,page,profile,name,sourceHash:hash(bytes),archive:archive.file,button,pass,screenshot});
   assert.deepEqual(errors,[]);
   passed = true;
 } catch(error) {

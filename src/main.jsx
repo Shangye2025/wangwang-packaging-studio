@@ -1165,6 +1165,7 @@ function App({ workspace, initialTab }) {
         openingFile={projectController.openingFile}
         onSaveProject={() => handleSaveProject()}
         onSaveProjectAs={requestSaveAs}
+        onSavePortable={desktopApi?.saveProjectFile ? exportProjectFile : undefined}
         onUndo={undoProject}
         onRedo={redoProject}
         canUndo={projectHistory.canUndo}

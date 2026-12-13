@@ -29,8 +29,10 @@ export async function readEditableProjectFile(file, filename = file.name, {resol
   const raw = /\.zip$/i.test(filename) ? await readSourceArchive(file) : await file.text();
   const document = parseProjectDocument(raw.replace(/^\uFEFF/, ""));
   const project = document.project;
-  const layers = [...Object.values(project.textures), ...Object.values(project.craftLayers || {})];
-  const hasFolderAssets = layers.some(layer => /^(?:\.\/)?assets[\\/](print|craft)[\\/]/i.test(layer?.url));
+  const layers = [...Object.values(project.textures), ...Object.values(project.craftLayers || {}),
+    ...Object.values(project.sourceFiles || {}), {url:project.sheetArtworkUrl}];
+  const relative = layer => /^(?:\.\/)?assets[\\/](print|craft)[\\/]/i.test(layer?.url || layer?.path);
+  const hasFolderAssets = layers.some(layer => relative(layer) || relative(layer?.lidSkirt));
   if (hasFolderAssets) {
     if (!resolveFolderAssets || /\.zip$/i.test(filename)) {
       throw new Error("这个项目引用同目录的 assets 素材。请保留完整项目文件夹，在桌面版打开其中的 project.json。");

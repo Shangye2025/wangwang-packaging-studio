@@ -272,13 +272,19 @@ function createProjectLibrary({ rootPath, now = () => Date.now(), createId = () 
     return null;
   }
 
-  async function materializeDataUrlAssets(value, directory) {
-    if (Array.isArray(value)) return Promise.all(value.map((child) => materializeDataUrlAssets(child, directory)));
+  async function materializeDataUrlAssets(value, directory, pending = new Map()) {
+    if (Array.isArray(value)) return Promise.all(value.map((child) => materializeDataUrlAssets(child, directory, pending)));
     if (value && typeof value === "object") {
-      const entries = await Promise.all(Object.entries(value).map(async ([key, child]) => [key, await materializeDataUrlAssets(child, directory)]));
+      const entries = await Promise.all(Object.entries(value).map(async ([key, child]) => [key, await materializeDataUrlAssets(child, directory, pending)]));
       return Object.fromEntries(entries);
     }
     if (typeof value !== "string") return value;
+    if (!value.startsWith("data:")) return value;
+    if (!pending.has(value)) pending.set(value, storeAsset(value,directory));
+    return pending.get(value);
+  }
+
+  async function storeAsset(value, directory) {
     const match = DATA_IMAGE_PATTERN.exec(value.trim());
     if (!match || match[2].length % 4 === 1) return value;
     const mime = match[1].toLowerCase();
@@ -293,15 +299,20 @@ function createProjectLibrary({ rootPath, now = () => Date.now(), createId = () 
     return `assets/${fileName}`;
   }
 
-  async function hydrateAssetReferences(value, directory) {
-    if (Array.isArray(value)) return Promise.all(value.map((child) => hydrateAssetReferences(child, directory)));
+  async function hydrateAssetReferences(value, directory, pending = new Map()) {
+    if (Array.isArray(value)) return Promise.all(value.map((child) => hydrateAssetReferences(child, directory, pending)));
     if (value && typeof value === "object") {
-      const entries = await Promise.all(Object.entries(value).map(async ([key, child]) => [key, await hydrateAssetReferences(child, directory)]));
+      const entries = await Promise.all(Object.entries(value).map(async ([key, child]) => [key, await hydrateAssetReferences(child, directory, pending)]));
       return Object.fromEntries(entries);
     }
     if (typeof value !== "string") return value;
     const match = OWNED_IMAGE_PATTERN.exec(value);
     if (!match) return value;
+    if (!pending.has(value)) pending.set(value, readAsset(value, match, directory));
+    return pending.get(value);
+  }
+
+  async function readAsset(value, match, directory) {
     const filePath = path.join(directory, "assets", match[1]);
     if (!await ownedAssetExists(directory, filePath)) return value;
     const extension = path.extname(match[1]).slice(1).toLowerCase();

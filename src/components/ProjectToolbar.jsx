@@ -15,6 +15,7 @@ export function ProjectToolbar({
   openingFile,
   onSaveProject,
   onSaveProjectAs,
+  onSavePortable,
   onUndo,
   onRedo,
   canUndo,
@@ -142,7 +143,7 @@ export function ProjectToolbar({
           aria-keyshortcuts="Control+O Meta+O" title="打开可编辑源文件 ZIP 或项目 JSON（Ctrl+O）">{openingFile ? "打开中…" : "打开"}</button>
         <button type="button" onClick={onSaveProject} title="保存当前项目（Ctrl+S）">保存</button>
         <button className="history-action" type="button" aria-label="撤销" title="撤销 Ctrl+Z" disabled={!canUndo} onClick={onUndo}>↶</button>
-        <button className="history-action" type="button" aria-label="重做" title="重做 Ctrl+Shift+Z" disabled={!canRedo} onClick={onRedo}>↷</button>
+        <button className="history-action" type="button" aria-label="重做" title="重做 Ctrl+Y / Ctrl+Shift+Z" disabled={!canRedo} onClick={onRedo}>↷</button>
 
         <div className="theme-menu" ref={themeMenuRef}>
           <button
@@ -193,6 +194,7 @@ export function ProjectToolbar({
           {moreMenuOpen && (
             <div className="more-menu-list">
               <button type="button" title="另存项目（Ctrl+Shift+S）" aria-keyshortcuts="Control+Shift+S Meta+Shift+S" onClick={() => { setMoreMenuOpen(false); onSaveProjectAs(); }}>另存项目</button>
+              {onSavePortable && <button type="button" disabled={busy || openingFile} title="把原始贴图和编辑状态保存在单个 JSON 文件中" onClick={() => { setMoreMenuOpen(false); onSavePortable(); }}>保存便携工程</button>}
               <button type="button" onClick={() => { setMoreMenuOpen(false); onLoadSampleProject(); }}>载入示例包装</button>
               <button type="button" onClick={() => { setMoreMenuOpen(false); onOpenHelp(); }}>帮助与快捷键</button>
             </div>

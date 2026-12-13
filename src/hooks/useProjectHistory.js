@@ -1,9 +1,12 @@
 import { useCallback, useRef, useState } from "react";
 
 function clone(value) {
-  return typeof structuredClone === "function"
-    ? structuredClone(value)
-    : JSON.parse(JSON.stringify(value));
+  // Data URLs can be tens of MB. Copy mutable containers while sharing
+  // immutable string values across edits and independently restored states.
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(clone);
+  if (Object.getPrototypeOf(value) !== Object.prototype) return structuredClone(value);
+  return Object.fromEntries(Object.entries(value).map(([key,item]) => [key, clone(item)]));
 }
 
 export function createProjectHistoryStore({ limit = 30 } = {}) {

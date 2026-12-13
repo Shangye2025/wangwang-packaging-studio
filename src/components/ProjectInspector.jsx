@@ -34,7 +34,7 @@ export function ProjectInspector({
         <>
           <div className="project-section-heading">
             <strong>项目文件</strong>
-            <span>用于跨设备备份与恢复</span>
+            <span>JSON 已内嵌贴图，可跨设备打开</span>
           </div>
           <div className="button-grid two">
             <button type="button" onClick={onExportProjectFolder}>导出项目文件夹</button>
