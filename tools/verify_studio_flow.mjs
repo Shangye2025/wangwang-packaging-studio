@@ -299,6 +299,19 @@ try {
   await exportFile(()=>button(/导出 1:1 纯矢量刀模 PDF/).click());
   pass("registration proof and die-only PDF exported separately");
   const archive=process.env.FLOW_PORTABLE && await exportFile(()=>button("导出可编辑源文件 ZIP").click());
+  for(let i=0; i<3; i++) {
+    await page.keyboard.press("Control+Shift+s");
+    const input=field("新项目名称");
+    await input.waitFor();
+    assert.equal(await input.evaluate(el=>el===document.activeElement && el.selectionStart===0 && el.selectionEnd===el.value.length),true);
+    await input.fill("试印副本 "+i);
+    await pause(65);
+    assert.equal(await input.inputValue(),"试印副本 "+i);
+    await page.keyboard.press("Escape");
+    await input.waitFor({state:"hidden"});
+    assert.equal(await field("项目名称").inputValue(),name);
+  }
+  pass("three repeated Save As edits discard only the temporary name and reopen fully selected");
   await page.keyboard.press("Control+Shift+s");
   await field("新项目名称").fill("试印副本");
   await button("保存副本").click();

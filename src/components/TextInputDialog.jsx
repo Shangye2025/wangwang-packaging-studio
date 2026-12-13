@@ -1,29 +1,26 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
-export function TextInputDialog({ open, title, label, initialValue = "", confirmLabel = "确定", onCancel, onConfirm }) {
+export function TextInputDialog({open,...props}) {
+  return open ? <NameForm {...props}/> : null;
+}
+
+function NameForm({ title, label, initialValue = "", confirmLabel = "确定", onCancel, onConfirm }) {
   const [value, setValue] = useState(initialValue);
   const inputRef = useRef(null);
   const cancelRef = useRef(onCancel);
   cancelRef.current = onCancel;
 
-  useEffect(() => {
-    if (!open) return undefined;
-    setValue(initialValue);
-    const frame = requestAnimationFrame(() => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    });
+  useLayoutEffect(() => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
     const closeOnEscape = (event) => {
       if (event.key === "Escape" && !event.isComposing) cancelRef.current();
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => {
-      cancelAnimationFrame(frame);
       window.removeEventListener("keydown", closeOnEscape);
     };
-  }, [initialValue, open]);
-
-  if (!open) return null;
+  }, []);
 
   const submit = (event) => {
     event.preventDefault();
@@ -40,6 +37,7 @@ export function TextInputDialog({ open, title, label, initialValue = "", confirm
     >
       <section className="text-input-dialog-panel" role="dialog" aria-modal="true" aria-labelledby="text-input-dialog-title">
         <form onSubmit={submit} onKeyDown={event => {
+          if (event.key === "Enter" && (event.nativeEvent.isComposing || event.repeat)) event.preventDefault();
           if (event.key !== "Tab") return;
           const fields = event.currentTarget.querySelectorAll("input,button:not(:disabled)");
           const first = fields[0], last = fields[fields.length - 1];
