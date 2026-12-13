@@ -116,6 +116,10 @@ export function ExportInspector({
 
       <div className="export-group">
         <div className="export-group-head"><strong>单独导出 PDF</strong><span>1:1 毫米</span></div>
+        {pdfKind !== "die" && preflight?.warnings.filter(issue=>issue.id==="low-resolution" || issue.id==="missing-print-faces").map(issue=>
+          <button key={issue.id} type="button" className="preflight-item warning" onClick={()=>onNavigateToIssue(issue.step,issue.face)}>
+            <strong>查看印刷面</strong><span>{issue.message}</span>
+          </button>)}
         <SegmentedControl className="dim-mode-bar" label="PDF 输出内容" value={pdfKind}
           options={[["clean","纯图案"],["proof","带刀线对位"],["die","独立刀模"]]} onChange={setPdfKind} />
         <p className={pdfKind === "clean" ? "color-mode-note" : "hint-note warning-note"}>
@@ -129,7 +133,7 @@ export function ExportInspector({
         <div className="export-group-head"><strong>印厂交付</strong><span>ISO Coated v2 300%</span></div>
         {preflight?.warnings.filter(issue => ["thick-board-bleed", "no-safe-margin", "narrow-safe-margin"].includes(issue.id))
           .map(issue => <p key={issue.id} className="hint-note warning-note">{issue.message}</p>)}
-        <p className="color-mode-note">含无刀线四色 PDF、带裁切角线和套准标的 PDF、四色 TIFF、独立矢量刀模、套位核对稿与 3D 参考图。当前栅格输出为 {pressDpi} DPI，原图有效分辨率至少 {pressDpi} DPI。</p>
+        <p className="color-mode-note">含四色净稿与带角线 PDF、四色 TIFF、矢量刀模、对位稿与 3D 参考图。按 {pressDpi} DPI 输出，原图低于 300 DPI 将提示确认。位图与转曲文字请人工复核。</p>
         {craftCount > 0 && <label><input type="checkbox" checked={separateFinishing} onChange={event => setSeparateFinishing(event.target.checked)} />仅交四色与刀模，烫印或光油工艺版另交</label>}
         <button className="primary-action full" type="button" disabled={busy} onClick={() => onExportPressZip({separateFinishing})}>导出商业印刷交付包 ZIP</button>
         <button className="full" type="button" disabled={busy} onClick={() => onExportOutlined({separateFinishing})}>导出转曲印刷版 ZIP</button>
@@ -415,7 +419,7 @@ export function ExportInspector({
       <InspectorSection id="export-check" title="导出检查与清单" summary={loadedCount === 6 ? "印刷面完整" : `缺少 ${6 - loadedCount} 面`} defaultOpen={false}>
         <div className="preflight-list">
           {preflight.errors.map((item) => <button className="preflight-item error" type="button" key={item.id} onClick={() => onNavigateToIssue(item.step)}><strong>必须修复</strong><span>{item.message}</span></button>)}
-          {preflight.warnings.map((item) => <button className="preflight-item warning" type="button" key={item.id} onClick={() => onNavigateToIssue(item.step)}><strong>可继续导出</strong><span>{item.message}</span></button>)}
+          {preflight.warnings.map((item) => <button className="preflight-item warning" type="button" key={item.id} onClick={() => onNavigateToIssue(item.step,item.face)}><strong>可继续导出</strong><span>{item.message}</span></button>)}
           {preflight.errors.length === 0 && preflight.warnings.length === 0 && <p className="preflight-ready">已通过当前导出检查</p>}
         </div>
         <div className="delivery-checklist">

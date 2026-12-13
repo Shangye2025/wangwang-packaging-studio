@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {confirmPressReview} from "./press_review_helper.mjs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -68,6 +69,7 @@ try {
     }), target);
     transfer.catch(() => {});
     await button.click();
+    if (!baseline) await confirmPressReview(page);
     console.log("Clicked", String(label));
     const fail = page.locator(".desktop-message, .toast").filter({hasText:/失败|导出前需要修复/}).first()
       .waitFor({state:"visible",timeout:165000}).then(async () => {throw Error(await page.locator("body").innerText());});

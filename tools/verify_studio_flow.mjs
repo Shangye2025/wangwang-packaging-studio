@@ -4,6 +4,7 @@ import {createHash} from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import electronExe from "electron";
+import {confirmPressReview} from "./press_review_helper.mjs";
 import { _electron as electron } from "playwright-core";
 
 const out = path.resolve(process.argv[2] || "test-downloads/studio-flow");
@@ -94,6 +95,10 @@ async function exportFile(trigger) {
     },40);
   });
   await trigger();
+  await confirmPressReview(page,{onReview:async text=>{
+    (report.reviews ||= []).push(text);
+    await screenshot("preflight");
+  }});
   await page.waitForFunction(()=>["completed","failed","cancelled"].includes(document.querySelector(".export-progress")?.dataset.exportState),null,{timeout:120000});
   const final = await page.locator(".export-progress").innerText();
   assert.match(final,/导出完成.*|100%/,final);

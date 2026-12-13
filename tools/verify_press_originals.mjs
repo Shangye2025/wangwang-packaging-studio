@@ -17,6 +17,7 @@ try {
     const {captureOriginal} = await import("/src/utils/source-assets.js");
     const {preparePressSheet,renderPressTile} = await import("/src/utils/press-artwork.js");
     const {assertPressArtworkResolution} = await import("/src/utils/press-preflight.js");
+    const {reviewPressJob} = await import("/src/utils/press-review.js");
     const results = [];
     function check(value, error) { if(!value) throw new Error(error); }
     function paint(w,h) {
@@ -53,6 +54,20 @@ try {
     check(dpi.front===544,"wrong DPI "+dpi.front);
     await sample(layout,opts);
     results.push("native 1500 x 1000 face vs 1 x 1 preview and actual DPI "+dpi.front);
+    const risk=async (die,front)=> (await reviewPressJob(die,{pressDpi:300,textures:{front}})).issues.map(item=>item.id);
+    const base=opts.textures.front;
+    const natural=await risk(layout,base);
+    const covered=await risk(layout,{...base,scale:1.2});
+    const gap=await risk(layout,{...base,scale:.76});
+    check(natural.includes("bleed") && !covered.includes("bleed") && !covered.includes("missing") && gap.includes("missing"),"incorrect bleed "+JSON.stringify({natural,covered,gap}));
+    art.ctx.clearRect(0,0,1500,28);
+    const white=await risk(layout,{...base,url:art.c.toDataURL()});
+    check(white.includes("missing"),"transparent rim was not flagged "+JSON.stringify(white));
+    results.push("insufficient bleed, filled bleed, exposed substrate, transparent rim");
+    const rsc=buildDielineLayout({...config,templateId:"rsc-0201"});
+    const reduced=await reviewPressJob(rsc,{pressDpi:200,textures:{front:{...base,sourcePixelWidth:660}}});
+    check(reduced.issues.some(i=>i.id==="resolution") && reduced.sourceDpi.front>=200,"missing 300 DPI warning for a 200 DPI job");
+    results.push("200 DPI corrugated job still warns below 300 DPI");
     let rejected=false;
     try { await prepareOriginals({...project,sourceFiles:{[file.id]:{...file,url:fake,byteLength:null}}},layout,press); }
     catch(e) { rejected=/校验失败/.test(e.message); }
@@ -88,6 +103,15 @@ try {
       const front=read.textures.front;
       check(front.pixelWidth>1350 && front.textBoxes?.length>=2,"PDF text or output size invalid "+[front.pixelWidth,front.textBoxes?.length]);
       results.push("PDF rendered from source at "+front.pixelWidth+" px, parsed "+front.textBoxes.length+" text runs");
+      const face={...front,scale:1};
+      const safe=await risk(layout,face);
+      const box=front.textBoxes[0];
+      const left=Math.min(...box.map(p=>p[0])), right=Math.max(...box.map(p=>p[0]));
+      const cut=await risk(layout,{...face,offsetX:-left-.05});
+      const crease=await risk(layout,{...face,offsetX:1-right+.05});
+      const rotated=await risk(layout,{...face,rotation:90,flipX:true,offsetY:1-right+.05});
+      check(!safe.some(id=>id.startsWith("text-")) && cut.includes("text-cut") && crease.includes("text-crease") && rotated.includes("text-crease"),"type test "+JSON.stringify({safe,cut,crease,rotated,box}));
+      results.push("embedded Chinese text safe, cut, crease and rotated + mirrored crease");
     }
     return results;
   },sourcePdf);

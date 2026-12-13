@@ -22,9 +22,9 @@ export function runExportPreflight(project = {}) {
   else checks.push({ id: "craft-compatible", message: "工艺层格式兼容" });
 
   if (validDimensions) {
-    const { faces, pressDpi } = evaluatePrintPreflight({ ...project, ...project.printSettings, templateId: project.dielineTemplate });
-    const lowResolutionFaces = Object.values(faces).filter(face => face.dpi !== null && face.dpi < pressDpi);
-    if (lowResolutionFaces.length) warnings.push({ id: "low-resolution", message: `${lowResolutionFaces.length} 个包装面的原图低于 ${pressDpi} DPI，请在印厂交付前更换；仍可导出客户参考图`, step: "print" });
+    const { faces } = evaluatePrintPreflight({ ...project, ...project.printSettings, templateId: project.dielineTemplate });
+    const lowResolutionFaces = FACE_IDS.filter(id => faces[id].dpi !== null && faces[id].dpi < 300);
+    if (lowResolutionFaces.length) warnings.push({ id: "low-resolution", message: `${lowResolutionFaces.length} 个面的预计分辨率低于 300 DPI。导出时将按原稿与实际刀模重新核对。`, face:lowResolutionFaces[0],step:"print" });
   }
 
   if (project.isDirty) warnings.push({ id: "unsaved-project", message: "当前项目有未保存修改，建议保存后再交付", step: "project" });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {confirmPressReview} from "./press_review_helper.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -161,6 +162,7 @@ try {
     },destination);
     await bar.getByRole("button",{name:"导出 ▾",exact:true}).click();
     await page.locator(".export-menu-list").getByRole("button",{name:label}).click();
+    await confirmPressReview(page);
     const finished = page.locator('[data-export-state]:not([data-export-state="running"])');
     await finished.waitFor({timeout:180000});
     const message = await finished.innerText();

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {confirmPressReview} from "./press_review_helper.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -60,8 +61,7 @@ async function launch() {
         setImmediate(() => item.cancel());
       }
     });
-    const show = shell.showItemInFolder.bind(shell);
-    shell.showItemInFolder = file => {trace.reveal.push(file); return show(file);};
+    shell.showItemInFolder = file => {trace.reveal.push(file); return true;};
   }, downloads);
   page.setDefaultTimeout(20000);
   page.on("pageerror", e => errors.push(e.message));
@@ -120,6 +120,15 @@ async function runCase(id, name, status, signature) {
   await page.evaluate(()=> {window.monitorStart=performance.now();window.monitorSnapshots=[];});
   const previous=(await native()).downloads.length;
   await page.getByRole("button",{name}).click();
+  if (name===press) {
+    const review=await confirmPressReview(page,{returnToEditor:status==="cancelled",onReview:async(text,panel)=>{
+      if(id.startsWith("low-")) {
+        assert.match(text,/分辨率.*38 DPI/s);
+        await panel.screenshot({path:path.join(evidence,"low-resolution.png")});
+      }
+    }});
+    if(id.startsWith("low-")) assert.ok(review);
+  }
   await page.locator('[data-export-state="' + status + '"]').waitFor({timeout:180000});
   const trace=await page.evaluate(()=>window.monitorSnapshots);
   assert.ok(trace.length);
@@ -147,7 +156,7 @@ async function runCase(id, name, status, signature) {
       data.cancelledFilename=files[0].filename;
     } else {
       assert.equal(files.length,0);
-      assert.match(trace.at(-1).stage,/分辨率.*DPI/);
+      assert.match(trace.at(-1).stage,/返回调整/);
     }
     const lastRunning=trace.filter(s=>s.state==="running").at(-1);
     if(lastRunning) assert.equal(trace.at(-1).percent,lastRunning.percent);
@@ -177,22 +186,24 @@ try {
   const full=await runCase("color-press-job",press,"completed","zip");
   assert.ok(new Set(full.trace.map(s=>s.stage)).size>=4,"color job needs distinct progress visible in the UI");
   await importProject("Monitor-low-dpi",120);
-  await runCase("low-resolution",press,"failed");
+  await runCase("low-resolution",press,"cancelled");
+  await inspector();
+  await runCase("low-confirmed",press,"completed","zip");
   await page.getByRole("button",{name:"查看导出日志"}).click();
   const {reveal}=await native();
   assert.equal(path.normalize(reveal.at(-1)),path.normalize(logPath));
   report.revealedLogPath=reveal.at(-1);
   const events=await logs();
   const groups=Object.groupBy(events,event=>event.job);
-  assert.equal(Object.keys(groups).length,2);
+  assert.equal(Object.keys(groups).length,3);
   for(const entries of Object.values(groups)){
     assert.equal(entries[0].state,"running");
     assert.equal(entries[0].percent,0);
     assert.ok(entries.every((entry,i)=>Date.parse(entry.time)>0 && (!i || entry.percent>=entries[i-1].percent)));
   }
-  const bad=Object.values(groups).find(group=>group.at(-1).state==="failed");
+  const bad=Object.values(groups).find(group=>group.at(-1).state==="cancelled");
   const good=Object.values(groups).find(group=>group.at(-1).state==="completed");
-  assert.match(bad.at(-1).error,/分辨率.*DPI/);
+  assert.match(bad.at(-1).stage,/返回调整/);
   assert.equal(bad.at(-1).percent,bad.at(-2).percent);
   assert.equal(good.at(-1).percent,100);
   for(const stage of ["核对原图分辨率与刀模","分色并写入四色图像","生成矢量刀模","渲染 3D 参考图","整理制版文件并打包","写入下载文件","文件已写入磁盘"]){
@@ -215,5 +226,5 @@ try {
   report.pageErrors=errors;
   assert.deepEqual(errors,[]);
   await fs.writeFile(path.join(evidence,"export-monitor.json"),JSON.stringify(report,null,2));
-  console.log("PASS export progress, native writes, diagnostics opt-in, failed preflight, reveal and persistence:",path.join(evidence,"export-monitor.json"));
+  console.log("PASS export progress, native writes, diagnostics opt-in, review cancellation and approval, reveal and persistence:",path.join(evidence,"export-monitor.json"));
 } finally { await close(); }

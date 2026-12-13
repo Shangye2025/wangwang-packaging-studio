@@ -2,7 +2,7 @@ import { jsPDF } from "jspdf";
 import { serializeProject } from "../domain/project-document.js";
 import { pressMarginWarnings, recommendedBleedMm } from "../domain/press-margins.js";
 import { buildEditableSourceFiles } from "../utils/editable-source.js";
-import { assertPressArtworkResolution } from "../utils/press-preflight.js";
+import { reviewPressJob } from "../utils/press-review.js";
 import { assembleArchive, renderPressOutput } from "../utils/press-job.js";
 import { prepareOriginals } from "../utils/production-sources.js";
 import { getPressDpi } from "../domain/press-resolution.js";
@@ -45,6 +45,7 @@ export function useExportController({
   exportBusy,
   setExportBusy,
   setExportReceipt,
+  setPressReview,
   setExportMenuOpen,
   setDesktopMessage,
   pushToast,
@@ -126,7 +127,22 @@ export function useExportController({
     Object.assign(opts, await prepareOriginals(createProjectSnapshot(),layout,opts,
       value => monitor.step(2 + 5*value, "回读并校验工程原件")));
     monitor.step(8, "核对原图分辨率与刀模");
-    const sourceDpi = await assertPressArtworkResolution(layout, opts);
+    const {sourceDpi,issues} = await reviewPressJob(layout,opts);
+    if (issues.length) {
+      monitor.step(9,"等待确认印前提示");
+      const proceed = await new Promise(resolve=>{
+        const abort=()=>respond(false);
+        function respond(value) {
+          opts.signal.removeEventListener("abort",abort);
+          setPressReview(null);
+          resolve(value);
+        }
+        opts.signal.addEventListener("abort",abort,{once:true});
+        setPressReview({layout,issues,respond});
+      });
+      if (!proceed) throw new DOMException("已返回调整，尚未生成印刷文件。","AbortError");
+    }
+    opts.warnings=issues.map(({id,face,message})=>({id,face,message}));
     return { layout, opts, sourceDpi };
   }
 
@@ -174,7 +190,7 @@ export function useExportController({
     if (!hero?.dataUrl) throw new Error("3D 参考图生成失败");
     const job = { project: projectName, template: layout.templateId, dimensionsMm: layout.dimensions,
       boardThicknessMm: layout.boardThickness, bleedMm: layout.bleedMm, sourceDpi,
-      originalsVerified:opts.originalCount, legacyFaces:opts.legacy,
+      originalsVerified:opts.originalCount, legacyFaces:opts.legacy, acceptedWarnings:opts.warnings,
       outputCondition: "ISO Coated v2 300% (FOGRA39)", rasterDpiMinimum: opts.pressDpi, maxTac: Math.min(300, colorCfg.tacLimit),
       raster: plates.raster, safeMm: layout.safeMm, finishingNotes,
       separateFinishing: finishFaces.length ? {type: renderSettings.craftType, faces: finishFaces.map(([id]) => id)} : null };
@@ -196,6 +212,7 @@ export function useExportController({
         "proof/overlay.pdf 用于套位核对，proof/3d.png 供外观参考。印刷以 print 目录中的文件为准。",
         "糊口留白。拼版时按 TrimBox 对位，保留出血。材料、模切加工公差、纸纹及机台条件请按已确认工单执行。",
         ...finishingNotes,
+        ...opts.warnings.map(item=>"已确认的预检提示 · "+item.message),
         ...(finishFaces.length ? ["本单仅交四色与刀模。项目中的烫印 / 光油工艺版另交，当前包不含对应工艺版。"] : []),
       ].join("\r\n")) },
     ];
@@ -218,6 +235,7 @@ export function useExportController({
         "两份印刷 PDF 择一制版。纸张条件 ISO Coated v2 300%。按 TrimBox 拼版并保留至少 3 mm 出血。",
         "die 内为模切/压痕文件，proof 内为套位和 3D 参考图。转曲与原件信息见 job.json。",
         ...finishingNotes,
+        ...opts.warnings.map(item=>"已确认的预检提示 · "+item.message),
         ...(finishFaces.length ? ["本单仅交四色与刀模，所用烫印或光油工艺版另交。"] : []),
       ].join("\r\n"));
     }

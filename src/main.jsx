@@ -19,6 +19,7 @@ import { RecoveryPrompt } from "./components/RecoveryPrompt.jsx";
 import { PrintCraftInspector } from "./components/PrintCraftInspector.jsx";
 import { ProjectToolbar } from "./components/ProjectToolbar.jsx";
 import { TextInputDialog } from "./components/TextInputDialog.jsx";
+import PressReviewDialog from "./components/PressReviewDialog.jsx";
 import { StagePanel } from "./components/StagePanel.jsx";
 import { ToastStack as ToastStackPanel } from "./components/ToastStack.jsx";
 import { WorkflowRail } from "./components/WorkflowRail.jsx";
@@ -254,8 +255,10 @@ function App({ workspace, initialTab }) {
   openShortcutRef.current = chooseProjectFile;
 
   const exportMonitor = useExportMonitor(desktopApi);
+  const [pressReview,setPressReview]=useState(null);
   const exportController = useExportController({
     monitor: exportMonitor,
+    setPressReview,
     desktopApi, previewApi, createProjectSnapshot, exportPixels, exportBackground, exportSizeLabel, exportColor,
     pngExportOptions, exportPreflight, exportBusy, setExportBusy, setExportReceipt, setExportMenuOpen,
     setDesktopMessage, pushToast, setLastOutputFolder, setActiveStep, selectedBoxType, boxType,
@@ -1401,7 +1404,7 @@ function App({ workspace, initialTab }) {
             onOpen2dDielinePreview={() => setStageView("2d")}
             preflight={exportPreflight}
             exportReceipt={exportReceipt}
-            onNavigateToIssue={switchStep}
+            onNavigateToIssue={(step,face)=>{if(face) setSelectedFaceId(face); switchStep(step);}}
             onExportSizeChange={updateExportSize}
             onCustomExportSizeChange={updateCustomExportSize}
             onExportBackgroundChange={updateExportBackground}
@@ -1435,6 +1438,11 @@ function App({ workspace, initialTab }) {
       )}
       <ToastStackPanel toasts={toasts} onDismiss={dismissToast} />
       <ExportProgress monitor={exportMonitor} />
+      {pressReview && <PressReviewDialog review={pressReview} onLocate={face=>{
+        if (face) setSelectedFaceId(face);
+        setStageView("split");
+        switchStep("print");
+      }} />}
     </main>
   );
 }
