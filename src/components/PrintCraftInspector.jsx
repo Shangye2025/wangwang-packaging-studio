@@ -1,6 +1,28 @@
 import { useState } from "react";
 import { FaceGrid } from "./FaceGrid.jsx";
 import { InspectorSection } from "./InspectorSection.jsx";
+import { artworkBounds, fillToBleed } from "../domain/artwork-placement.js";
+import "./artwork-editor.css";
+
+function PlacementPreview({ layer, faceSize, guides, ...events }) {
+  const box = artworkBounds(layer, faceSize);
+  const quarter = Math.abs(layer.rotation % 180) === 90;
+  const w = box.width * faceSize.width, h = box.height * faceSize.height;
+  const width = quarter ? h : w, height = quarter ? w : h;
+  const angle = Number(layer.rotation) || 0;
+  return <div className="artwork-frame">
+    <div className="placement-preview" style={{ aspectRatio: faceSize.width / faceSize.height,
+      width: `min(100%, ${168 * faceSize.width / faceSize.height}px)` }}
+      aria-label="拖动贴图位置" title="拖动贴图，按住 Alt 暂停吸附" {...events}>
+      <svg viewBox={`0 0 ${faceSize.width} ${faceSize.height}`} aria-hidden="true">
+        <image href={layer.url} x={-width/2} y={-height/2} width={width} height={height}
+          preserveAspectRatio="none" transform={`translate(${box.x*faceSize.width} ${box.y*faceSize.height}) rotate(${angle}) scale(${layer.flipX ? -1 : 1} ${layer.flipY ? -1 : 1})`} />
+      </svg>
+      {guides?.vertical != null && <i className="snap-vertical" style={{left:guides.vertical*100+"%"}} />}
+      {guides?.horizontal != null && <i className="snap-horizontal" style={{top:guides.horizontal*100+"%"}} />}
+    </div>
+  </div>;
+}
 
 function CraftPreviewComparison({ printLayer, craftLayer }) {
   const [mode, setMode] = useState("composite");
@@ -23,10 +45,10 @@ export function PrintCraftInspector({
   selectedLayer, renderSettings, onSelectFace, onMultiUpload, onQuickFillAllFaces, onImportSheet, sheetImportBusy, onLayerPointerDown,
   onLayerPointerMove, onLayerPointerEnd, onAssignPrint, onAssignCraft,
   onCreateCraftPreset, onOpenCraftMaskEditor, onOpenPrintEditor, onUpdateLayer,
-  onClearLayer, onRenderSettingChange,
+  onClearLayer, onRenderSettingChange, faceSize, bleedMm, snapGuides, printCheck,
 }) {
   const isCraft = activeLayerMode === "craft";
-  const update = (changes) => onUpdateLayer(selectedFaceId, changes);
+  const update = (changes, continuous = false) => onUpdateLayer(selectedFaceId, changes, true, continuous);
   const hasPrintBase = Boolean(textures[selectedFaceId]?.url);
   const isLegacyCraft = isCraft && selectedLayer?.kind === "legacy";
   const assignedCount = Object.values(isCraft ? craftLayers : textures).filter(Boolean).length;
@@ -92,7 +114,7 @@ export function PrintCraftInspector({
           </div>
         )}
         <div className="selected-face-card">
-          <div className={`selected-face-preview ${selectedLayer ? "draggable-preview" : ""}`} onPointerDown={onLayerPointerDown} onPointerMove={onLayerPointerMove} onPointerUp={onLayerPointerEnd} onPointerCancel={onLayerPointerEnd} title={selectedLayer ? "拖动微调贴图位置" : selectedFace.label}>
+          <div className="selected-face-preview">
             {selectedLayer?.url ? <img src={selectedLayer.url} alt={selectedLayer.name} /> : <span>{selectedFace.label}</span>}
           </div>
           <div><strong>{selectedFace.label}</strong><small>{selectedLayer?.name || (isCraft ? "上传透明 PNG 作为工艺 mask" : selectedFace.hint)}</small></div>
@@ -100,16 +122,24 @@ export function PrintCraftInspector({
         </div>
       </InspectorSection>
 
-      <InspectorSection id={`${activeLayerMode}-transform`} title="变换" summary={selectedLayer ? "位置与缩放" : "载入图片后可用"} defaultOpen={Boolean(selectedLayer)}>
+      <InspectorSection id={`${activeLayerMode}-transform`} title="变换" summary={selectedLayer ? `${selectedFace.label} · ${selectedLayer.rotation || 0}° · ${Math.round((selectedLayer.scale || 1)*100)}%` : "载入图片后可用"} defaultOpen>
         {selectedLayer ? (
           <>
+            <PlacementPreview layer={selectedLayer} faceSize={faceSize} guides={snapGuides} onPointerDown={onLayerPointerDown}
+              onPointerMove={onLayerPointerMove} onPointerUp={onLayerPointerEnd} onPointerCancel={onLayerPointerEnd} onLostPointerCapture={onLayerPointerEnd}/>
+            <div className="placement-info"><span>拖动吸附 · Alt 暂停</span>
+              {!isCraft && printCheck?.dpi != null && <strong className={printCheck.dpi < 300 ? "artwork-warning" : ""}>{printCheck.dpi} DPI</strong>}
+            </div>
             <div className="tool-grid">
-              <button type="button" onClick={() => update({ rotation: ((selectedLayer.rotation || 0) + 90) % 360 })}>旋转 90</button>
+              <button type="button" onClick={() => update({offsetX:0, offsetY:0})}>一键居中</button>
+              <button type="button" onClick={() => update(fillToBleed(selectedLayer, faceSize, isCraft ? 0 : bleedMm))}>{isCraft ? "铺满当前面" : "铺满出血区"}</button>
+              <button type="button" className={selectedLayer.fit === "contain" ? "active" : ""} aria-pressed={selectedLayer.fit === "contain"}
+                title="锁定原图长宽比，避免拉伸。关闭后按盒面比例拉伸。" onClick={() => update({fit: selectedLayer.fit === "contain" ? "cover" : "contain", scale: 1})}>等比锁定</button>
+              {[90,180].map(angle => <button type="button" key={angle} onClick={() => update({rotation: ((selectedLayer.rotation || 0) + angle) % 360})}>旋转 {angle}°</button>)}
+              <button type="button" onClick={() => update({ fit: "contain", offsetX:0, offsetY:0, scale:1 })}>适应原图</button>
               <button className={selectedLayer.flipX ? "active" : ""} type="button" onClick={() => update({ flipX: !selectedLayer.flipX })}>水平翻转</button>
               <button className={selectedLayer.flipY ? "active" : ""} type="button" onClick={() => update({ flipY: !selectedLayer.flipY })}>垂直翻转</button>
-              <button type="button" onClick={() => update({ fit: selectedLayer.fit === "contain" ? "cover" : "contain" })}>{selectedLayer.fit === "contain" ? "适应" : "填充"}</button>
               <button type="button" onClick={() => update({ rotation: 0, flipX: false, flipY: false, fit: "cover", scale: 1, offsetX: 0, offsetY: 0 })}>复位</button>
-              <button className="danger" type="button" aria-label="Clear" onClick={() => onClearLayer(selectedFaceId)}>清除</button>
             </div>
             <div className="nudge-grid">
               <button type="button" onClick={() => update({ offsetY: Math.min(0.5, (selectedLayer.offsetY || 0) + 0.02) })}>上移</button>
@@ -117,9 +147,10 @@ export function PrintCraftInspector({
               <button type="button" onClick={() => update({ offsetX: Math.min(0.5, (selectedLayer.offsetX || 0) + 0.02) })}>右移</button>
               <button type="button" onClick={() => update({ offsetY: Math.max(-0.5, (selectedLayer.offsetY || 0) - 0.02) })}>下移</button>
             </div>
-            {[["scale", "缩放", 0.5, 2], ["offsetX", "横移", -0.5, 0.5], ["offsetY", "纵移", -0.5, 0.5]].map(([key, label, min, max]) => (
-              <label className="range-label compact" key={key}>{label}<input aria-label={`${selectedFace.label}${label}`} type="range" min={min} max={max} step="0.01" value={selectedLayer[key]} onChange={(event) => update({ [key]: Number(event.target.value) })} /></label>
+            {[["scale", "缩放", 0.1, Math.max(3, Math.ceil(selectedLayer.scale || 1))], ["offsetX", "横移", -0.5, 0.5], ["offsetY", "纵移", -0.5, 0.5]].map(([key, label, min, max]) => (
+              <label className="range-label compact" key={key}><span>{label}<output>{Math.round(selectedLayer[key]*1000)/10}%</output></span><input aria-label={`${selectedFace.label}${label}`} type="range" min={min} max={max} step="0.001" value={selectedLayer[key]} onChange={(event) => update({ [key]: Number(event.target.value) }, true)} /></label>
             ))}
+            <button className="danger full" type="button" onClick={() => onClearLayer(selectedFaceId)}>清除{selectedFace.label}{isCraft ? "工艺层" : "印刷图"}</button>
           </>
         ) : <p className="hint-note">为当前面上传图片后可调整旋转、翻转、缩放和位置。</p>}
       </InspectorSection>

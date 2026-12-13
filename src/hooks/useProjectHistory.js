@@ -12,14 +12,14 @@ export function createProjectHistoryStore({ limit = 30 } = {}) {
   let lastEditAt = null;
 
   return {
-    checkpoint(snapshot, label = "项目修改", coalesceMs = 0) {
+    checkpoint(snapshot, label = "项目修改", coalesceMs = 0, key = label) {
       const now = Date.now();
       const latest = past[past.length - 1];
-      if (coalesceMs > 0 && lastEditAt !== null && latest?.label === label && now - lastEditAt <= coalesceMs) {
+      if (coalesceMs > 0 && lastEditAt !== null && latest?.label === label && latest.key === key && now - lastEditAt <= coalesceMs) {
         lastEditAt = now;
         return false;
       }
-      past.push({ snapshot: clone(snapshot), label, createdAt: now });
+      past.push({ snapshot: clone(snapshot), label, key, createdAt: now });
       lastEditAt = coalesceMs > 0 ? now : null;
       if (past.length > limit) past = past.slice(-limit);
       future = [];
@@ -60,8 +60,8 @@ export function useProjectHistory({ capture, restore, limit = 30, initialStore }
   if (!storeRef.current) storeRef.current = initialStore || createProjectHistoryStore({ limit });
 
   const refresh = useCallback(() => render((value) => value + 1), []);
-  const checkpoint = useCallback((label, coalesceMs = 0) => {
-    const added = storeRef.current.checkpoint(captureRef.current(), label, coalesceMs);
+  const checkpoint = useCallback((label, coalesceMs = 0, key) => {
+    const added = storeRef.current.checkpoint(captureRef.current(), label, coalesceMs, key);
     if (added) refresh();
   }, [refresh]);
   const undo = useCallback(() => {

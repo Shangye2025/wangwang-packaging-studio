@@ -82,7 +82,12 @@ export function GlassSelect({
     const onScroll = (event) => {
       // Scrolling inside the dropdown menu itself must not reposition or fight user scroll.
       if (menuRef.current?.contains(event.target)) return;
-      close(false);
+      const trigger = triggerRef.current;
+      if (!trigger || !event.target?.contains?.(trigger)) return;
+      const anchor = trigger.getBoundingClientRect();
+      const viewport = event.target.getBoundingClientRect?.() || {top:0,bottom:window.innerHeight};
+      if (anchor.bottom <= viewport.top || anchor.top >= viewport.bottom) close(false);
+      else updatePosition();
     };
     const onResize = () => updatePosition();
     document.addEventListener("pointerdown", onPointerDown);

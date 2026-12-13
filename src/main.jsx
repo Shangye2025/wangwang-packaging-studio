@@ -25,7 +25,8 @@ import { WorkflowRail } from "./components/WorkflowRail.jsx";
 import { deriveWorkflowStatuses } from "./domain/workflow-status.js";
 import { runExportPreflight } from "./domain/export-preflight.js";
 import { applyDimensionPreset, evaluatePrintPreflight, updateDimensionWithRatio } from "./domain/print-preflight.js";
-import { computeDimensionTriple, defaultTemplateForBoxType, getDielineTemplate } from "./domain/dieline-engine.js";
+import { computeDimensionTriple, defaultTemplateForBoxType, getDielineTemplate, getFaceSizeMm } from "./domain/dieline-engine.js";
+import { snapArtwork } from "./domain/artwork-placement.js";
 import { applyThemeToDocument, getThemeById, readSavedThemeId } from "./domain/themes.js";
 import { captureOriginal, referencedOriginals, restoreOriginals } from "./utils/source-assets.js";
 import { DEFAULT_EXPORT_COLOR, normalizeExportColorSettings } from "./utils/color-profile.js";
@@ -74,6 +75,7 @@ function App({ workspace, initialTab }) {
   const previousUi = initialTab.ui || {};
   const assetReads = useRef(0);
   const dragRef = useRef(null);
+  const [snapGuides, setSnapGuides] = useState(null);
   const [projectName, setProjectName] = useState("未命名包装");
   const [dimensions, setDimensions] = useState({ length: 480, width: 330, height: 120 });
   const [previewDimensions, setPreviewDimensions] = useState({ length: 480, width: 330, height: 120 });
@@ -194,6 +196,7 @@ function App({ workspace, initialTab }) {
   }), [sheetLayoutParams, textures, printSettings]);
   const selectedBoxType = boxTypes.find((type) => type.id === boxType) || boxTypes[0];
   const selectedFace = faces.find((face) => face.id === selectedFaceId) || faces[1];
+  const faceSize = getFaceSizeMm({dimensions:computeDimensionTriple(sheetLayoutParams).mfg}, selectedFaceId);
   const selectedLayer = activeLayerMode === "craft" ? craftLayers[selectedFaceId] : textures[selectedFaceId];
   const selectedUpdater = activeLayerMode === "craft" ? updateCraftOption : updateTextureOption;
   const exportPixels = exportSize === "large"
@@ -566,7 +569,8 @@ function App({ workspace, initialTab }) {
 
   function updateDimension(key, value) {
     const numeric = Math.max(20, Math.min(1200, Number(value) || 20));
-    projectHistory.checkpoint("盒型尺寸", 600);
+    if (dimensions[key] === numeric) return;
+    projectHistory.checkpoint("盒型尺寸");
     setDimensions((current) => updateDimensionWithRatio(current, key, numeric, printSettings.lockRatio));
     markDirty();
   }
@@ -732,13 +736,14 @@ function App({ workspace, initialTab }) {
   }
 
   function updateRenderSettings(updates) {
-    projectHistory.checkpoint("材质与渲染", 600);
+    const key = Object.keys(updates)[0];
+    projectHistory.checkpoint("材质与渲染", typeof updates[key] === "number" ? 500 : 0, key);
     setRenderSettings((current) => ({ ...current, ...updates }));
     markDirty();
   }
 
   function updatePrintSettings(updates) {
-    projectHistory.checkpoint("印刷参数", 600);
+    projectHistory.checkpoint("印刷参数");
     setPrintSettings((current) => ({ ...current, ...updates }));
     markDirty();
   }
@@ -854,6 +859,8 @@ function App({ workspace, initialTab }) {
           ...decoded.source,
           url,
           kind: "mask",
+          pixelWidth: decoded.pixelWidth,
+          pixelHeight: decoded.pixelHeight,
           rotation: current[faceId]?.rotation || 0,
           flipX: current[faceId]?.flipX || false,
           flipY: current[faceId]?.flipY || false,
@@ -926,8 +933,8 @@ function App({ workspace, initialTab }) {
     setMaskEditor(null);
   }
 
-  function updateTextureOption(faceId, updates, recordHistory = true) {
-    if (recordHistory) projectHistory.checkpoint("印刷图变换", 600);
+  function updateTextureOption(faceId, updates, recordHistory = true, continuous = false) {
+    if (recordHistory) projectHistory.checkpoint("印刷图变换", continuous ? 500 : 0, faceId + Object.keys(updates).join());
     setTextures((current) => ({
       ...current,
       [faceId]: current[faceId] ? { ...current[faceId], ...updates } : current[faceId],
@@ -935,8 +942,8 @@ function App({ workspace, initialTab }) {
     markDirty();
   }
 
-  function updateCraftOption(faceId, updates, recordHistory = true) {
-    if (recordHistory) projectHistory.checkpoint("工艺层变换", 600);
+  function updateCraftOption(faceId, updates, recordHistory = true, continuous = false) {
+    if (recordHistory) projectHistory.checkpoint("工艺层变换", continuous ? 500 : 0, faceId + Object.keys(updates).join());
     setCraftLayers((current) => ({
       ...current,
       [faceId]: current[faceId] ? { ...current[faceId], ...updates } : current[faceId],
@@ -945,8 +952,7 @@ function App({ workspace, initialTab }) {
   }
 
   function beginLayerDrag(event) {
-    if (!selectedLayer) return;
-    projectHistory.checkpoint(activeLayerMode === "craft" ? "工艺层拖动" : "印刷图拖动");
+    if (!selectedLayer || event.button !== 0 || dragRef.current) return;
     event.preventDefault();
     dragRef.current = {
       pointerId: event.pointerId,
@@ -964,16 +970,21 @@ function App({ workspace, initialTab }) {
     const rect = event.currentTarget.getBoundingClientRect();
     const deltaX = (event.clientX - drag.startX) / Math.max(1, rect.width);
     const deltaY = (event.clientY - drag.startY) / Math.max(1, rect.height);
-    selectedUpdater(selectedFaceId, {
-      offsetX: Math.max(-0.5, Math.min(0.5, drag.offsetX + deltaX)),
-      offsetY: Math.max(-0.5, Math.min(0.5, drag.offsetY - deltaY)),
-    }, false);
+    const {offsets, guides} = snapArtwork(selectedLayer, faceSize, rect, drag.offsetX + deltaX, drag.offsetY - deltaY, !event.altKey);
+    setSnapGuides(guides);
+    if (offsets.offsetX === selectedLayer.offsetX && offsets.offsetY === selectedLayer.offsetY) return;
+    if (!drag.moved) {
+      projectHistory.checkpoint(activeLayerMode === "craft" ? "工艺层拖动" : "印刷图拖动");
+      drag.moved = true;
+    }
+    selectedUpdater(selectedFaceId, offsets, false);
   }
 
   function endLayerDrag(event) {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
+    setSnapGuides(null);
   }
 
   function clearFaceLayer(faceId) {
@@ -1343,6 +1354,10 @@ function App({ workspace, initialTab }) {
             selectedFaceId={selectedFaceId}
             selectedFace={selectedFace}
             selectedLayer={selectedLayer}
+            faceSize={faceSize}
+            bleedMm={printSettings.bleedMm}
+            snapGuides={snapGuides}
+            printCheck={printResult.faces[selectedFaceId]}
             renderSettings={renderSettings}
             onSelectFace={setSelectedFaceId}
             onMultiUpload={handleMultiUpload}

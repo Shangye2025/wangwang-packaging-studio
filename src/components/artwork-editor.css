@@ -1,0 +1,25 @@
+.artwork-frame {
+  background: repeating-conic-gradient(#73778018 0 25%, transparent 0 50%) 0 0/14px 14px;
+  border: 1px solid var(--th-line, #8885);
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  min-height: 64px;
+  padding: 12px;
+}
+.placement-preview {
+  position: relative;
+  background: #fff;
+  cursor: grab;
+  touch-action: none;
+  outline: 1px solid #888b;
+  user-select: none;
+}
+.placement-preview:active { cursor: grabbing; }
+.placement-preview svg { display: block; width: 100%; height: 100%; position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.placement-preview i { position: absolute; pointer-events: none; background: #26eced; box-shadow: 0 0 0 1px #014650a6; }
+.snap-vertical { width: 1px; top: -7px; bottom: -7px; }
+.snap-horizontal { height: 1px; left: -7px; right: -7px; }
+.placement-info { font-size: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.placement-info .artwork-warning { color: #ffb548; }
+.titlebar-status.is-new::before { background: #939dab; }

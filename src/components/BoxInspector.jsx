@@ -35,7 +35,7 @@ export function BoxInspector({
   const unit = printSettings.unit;
 
   const stepThickness = (delta) => {
-    const next = Math.max(0.2, Math.min(8, Math.round((Number(boardThickness) + delta) * 10) / 10));
+    const next = Math.max(0.2, Math.min(8, Math.round((Number(boardThickness) + delta) * 100) / 100));
     onChangeBoardThickness?.(next);
   };
 
@@ -95,10 +95,10 @@ export function BoxInspector({
           <NumericDraftInput
             min={0.2}
             max={8}
-            step="0.1"
+            step="0.01"
             value={boardThickness}
             aria-label="纸板厚度毫米"
-            onCommit={(value) => onChangeBoardThickness?.(Math.round(value * 10) / 10)}
+            onCommit={(value) => onChangeBoardThickness?.(Math.round(value * 100) / 100)}
           />
           <button type="button" onClick={() => stepThickness(0.1)} aria-label="增大纸板厚度" disabled={boardThickness >= 8}>+</button>
           <small>mm</small>
